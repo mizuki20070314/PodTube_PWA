@@ -1,0 +1,47 @@
+# settings: ',' -> shot each sub-screen via navigation
+boot
+wait 2000
+key ,
+wait 800
+shot settings_main
+# Hardware test sub-screen.
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+wait 200
+key ENTER
+wait 800
+shot settings_hwtest
+key BACKSPACE
+wait 400
+# Diagnostics sub-screen.
+key DOWN
+wait 200
+key ENTER
+wait 800
+shot settings_diag
+key BACKSPACE
+wait 400
+# About sub-screen.
+key DOWN
+wait 200
+key ENTER
+wait 800
+shot settings_about
+key BACKSPACE
+wait 400
+key BACKSPACE
+wait 300
+check no_crash

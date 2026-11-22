@@ -1,0 +1,18 @@
+.pio/
+include/config.h
+*.log
+*.o
+sim/build/
+sim/podtube_sim
+sim/srcshadow/
+device-shots/
+tools/__pycache__/
+# simulator screenshots that show the access key, a visitor id or a sign-in code: re-shoot before publishing
+sim/shots/02_server_setup.png
+sim/shots/17_signin.png
+sim/shots/18_diag.png
+# third-party video frames (fetch_video_fixtures.py writes here): never publish
+test/native/fixtures/video-local/
+
+# host simulator: not published (generated sources hold local config; screenshots show real data)
+sim/

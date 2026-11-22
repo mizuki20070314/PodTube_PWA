@@ -1,0 +1,27 @@
+# play: boot, wait for Wi-Fi + home feed, open the first video, watch it play, info page, back.
+# One serial session for the whole run (opening COM24 resets the board on Windows).
+boot
+wait 40000
+state boot_state
+shot p_home
+key DOWN
+wait 300
+key DOWN
+wait 300
+shot p_home_focus
+key CLICK
+wait 8000
+shot p_play_8s
+state play_state wifi=1 screen=WatchScreen heap>30000
+wait 8000
+shot p_play_16s
+key RIGHT
+wait 6000
+shot p_play_seek
+key i
+wait 1500
+shot p_info
+key BACKSPACE
+wait 1500
+shot p_back
+check no_crash

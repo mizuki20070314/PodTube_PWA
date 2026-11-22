@@ -1,0 +1,32 @@
+# hardware: hwtest screen if reachable from settings; else instruct beep via settings.
+# Without Wi-Fi credentials many screens show errors - expected and still useful.
+boot
+wait 2000
+key ,
+wait 800
+# Navigate to hardware test row and open.
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+wait 200
+key ENTER
+wait 800
+shot hwtest_screen
+# If hwtest is not reachable, open settings and change volume/brightness as a beep-ish smoke.
+key BACKSPACE
+wait 300
+key BACKSPACE
+wait 300
+check no_crash

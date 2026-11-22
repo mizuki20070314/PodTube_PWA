@@ -1,0 +1,15 @@
+# smoke: boot, first screen shot, STATE sane, a few keys, no crash
+# Without Wi-Fi credentials many screens show errors - expected and still useful.
+boot
+wait 2000
+shot first_boot
+state state0
+key DOWN
+wait 200
+key UP
+wait 200
+key CLICK
+wait 500
+shot after_keys
+check no_crash
+assert_not_contains "Guru Meditation" "panic"

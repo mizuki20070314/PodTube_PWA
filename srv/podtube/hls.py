@@ -20,8 +20,16 @@ Served (PATH_INFO under api.cgi):
 """
 import json
 import os
+import warnings
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+try:
+    import audioop as _audioop
+except Exception:  # Python >= 3.13 removed audioop
+    _audioop = None
 import re
 import secrets
+import shutil
+import subprocess
 import time
 
 from . import config
@@ -30,6 +38,10 @@ from .util import HttpError, open_stream, request
 
 SID_RE = re.compile(r"^[A-Za-z0-9_-]{16,48}$")
 MASTER_TTL = 600
+# swscale flags for every conversion the relay runs (stream_av, stream_mjpeg). The ffmpeg on the Sakura host (6.1.1,
+# FreeBSD clang 11) corrupts the default yuv420p -> yuvj420p conversion: frames come out green with magenta stripes.
+# accurate_rnd takes another code path that decodes correctly on that build.
+SWS_FLAGS = "bicubic+accurate_rnd"
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -58,6 +70,7 @@ def new_session(info):
         "ua": profile(info.get("client", "visionos"))["ua"],
         "hls": info.get("hlsURL"),
         "prog": info.get("progressiveURL"),
+        "video": info.get("videoURL"),
         "captions": [{"url": c["url"], "languageCode": c["languageCode"], "name": c["name"], "isAuto": c["isAuto"]}
                      for c in info.get("captions", [])],
         "audioTracks": info.get("audioTracks", []),
@@ -374,46 +387,634 @@ def stream_to(out, url, ua, range_header=None, ctype="video/mp2t", cache="privat
     """Copies an upstream response to the CGI output as it arrives. Returns the HTTP status that was sent."""
     headers = {"User-Agent": ua}
     if range_header:
-        headers["Range"] = range_header
+            headers["Range"] = range_header
     try:
-        r = open_stream(url, headers)
+            r = open_stream(url, headers)
     except HttpError as e:
-        status = 410 if e.status in (403, 410) else 502
-        body = b'{"error":{"code":"upstream","message":"upstream HTTP %d","status":%d}}' % (e.status, status)
-        out.write(b"Status: %d\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: %d\r\n\r\n" % (status, len(body)))
-        out.write(body)
-        return status
+            status = 410 if e.status in (403, 410) else 502
+            body = b'{"error":{"code":"upstream","message":"upstream HTTP %d","status":%d}}' % (e.status, status)
+            out.write(b"Status: %d\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: %d\r\n\r\n" % (status, len(body)))
+            out.write(body)
+            return status
     except OSError:
-        body = b'{"error":{"code":"upstream","message":"upstream unreachable","status":502}}'
-        out.write(b"Status: 502\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: %d\r\n\r\n" % len(body))
-        out.write(body)
-        return 502
+            body = b'{"error":{"code":"upstream","message":"upstream unreachable","status":502}}'
+            out.write(b"Status: 502\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: %d\r\n\r\n" % len(body))
+            out.write(body)
+            return 502
     status = r.status
     lines = ["Status: %d" % status, "Content-Type: %s" % ctype, "Cache-Control: %s" % cache,
-             "Accept-Ranges: bytes"]
+                 "Accept-Ranges: bytes"]
     cl = r.headers.get("Content-Length")
     if cl:
-        lines.append("Content-Length: %s" % cl)
+            lines.append("Content-Length: %s" % cl)
     cr = r.headers.get("Content-Range")
     if cr:
-        lines.append("Content-Range: %s" % cr)
+            lines.append("Content-Range: %s" % cr)
     out.write(("\r\n".join(lines) + "\r\n\r\n").encode("ascii"))
     if head_only:
-        r.close()
-        return status
-    try:
-        while True:
-            chunk = r.read(65536)
-            if not chunk:
-                break
-            out.write(chunk)
-    except (BrokenPipeError, ConnectionError):
-        pass
-    except OSError:
-        pass
-    finally:
-        try:
             r.close()
+            return status
+    try:
+            while True:
+                chunk = r.read(65536)
+                if not chunk:
+                    break
+                out.write(chunk)
+    except (BrokenPipeError, ConnectionError):
+            pass
+    except OSError:
+            pass
+    finally:
+            try:
+                r.close()
+            except Exception:
+                pass
+    return status
+
+
+def stream_mjpeg(out, sess, sid=None, width=466, height=466, fps=5, head_only=False):
+    """Transcode the session's HLS stream to a bounded MJPEG stream for small clients."""
+    ffmpeg = shutil.which("ffmpeg") or os.path.expanduser("~/.local/bin/ffmpeg")
+    convert = shutil.which("convert")
+    source = sess.get("video") or sess.get("prog") or sess.get("hls")
+    if sid and sess.get("hls") and not (sess.get("video") or sess.get("prog")):
+        try:
+            variants = upstream_master(sess, sid)["variants"]
+            avc = [uri for attrs, uri in variants if "avc1" in (attr(attrs, "CODECS") or "") and uri]
+            if avc:
+                source = avc[0]
+        except (OSError, HttpError, ValueError):
+            pass
+    if not ffmpeg or not source:
+            return False
+    try:
+            width = max(96, min(int(width), 466))
+            height = max(96, min(int(height), 466))
+            fps = max(1, min(int(fps), 10))
+    except (TypeError, ValueError):
+            return False
+    # every conversion takes SWS_FLAGS, and the final format is explicit: yuvj420p for the mjpeg encoder, rgb24 for PNG
+    vf = "scale=%d:%d:force_original_aspect_ratio=decrease:flags=%s,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,fps=%d,format=%s" % (
+            width, height, SWS_FLAGS, width, height, fps, "rgb24" if convert else "yuvj420p")
+    args = [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1", "-sws_flags", SWS_FLAGS,
+            "-user_agent", sess["ua"], "-i", source,
+            "-an", "-vf", vf,
+    ]
+    if convert:
+            args += ["-f", "image2pipe", "-vcodec", "png", "pipe:1"]
+    else:
+            args += ["-c:v", "mjpeg", "-threads", "1", "-pix_fmt", "yuvj420p",
+                     "-q:v", "7", "-f", "mjpeg", "pipe:1"]
+    if head_only:
+            out.write(("Status: 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=frame\r\n"
+                       "Cache-Control: no-store\r\n\r\n").encode("ascii"))
+            return True
+    out.write(("Status: 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=frame\r\n"
+                   "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n").encode("ascii"))
+    proc = None
+    try:
+            proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+            buf = bytearray()
+            while True:
+                chunk = proc.stdout.read(16384)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                if convert:
+                    while True:
+                        end = buf.find(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")
+                        if end < 0:
+                            break
+                        end += 12
+                        png = bytes(buf[:end])
+                        del buf[:end]
+                        try:
+                            encoded = subprocess.check_output(
+                                [convert, "png:-", "-strip", "-quality", "75", "jpeg:-"],
+                                input=png, stderr=subprocess.DEVNULL)
+                        except (OSError, subprocess.CalledProcessError):
+                            return False
+                        out.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(encoded))
+                        out.write(encoded)
+                        out.write(b"\r\n")
+                        out.flush()
+                    continue
+                while True:
+                    start = buf.find(b"\xff\xd8")
+                    if start < 0:
+                        if len(buf) > 2:
+                            del buf[:-2]
+                        break
+                    end = buf.find(b"\xff\xd9", start + 2)
+                    if end < 0:
+                        if start:
+                            del buf[:start]
+                        break
+                    frame = bytes(buf[start:end + 2])
+                    del buf[:end + 2]
+                    out.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(frame))
+                    out.write(frame)
+                    out.write(b"\r\n")
+                    out.flush()
+    except (BrokenPipeError, ConnectionError, OSError):
+            pass
+    finally:
+            if proc is not None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                try:
+                    proc.wait(timeout=2)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+    return True
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# PTAV stream (T-Deck A/V)
+# ---------------------------------------------------------------------------------------------------------------------
+
+import select
+import struct
+import tempfile
+import urllib.parse
+
+
+def ffmpeg_path():
+    p = shutil.which("ffmpeg") or os.path.expanduser("~/.local/bin/ffmpeg")
+    return p if (p and os.path.exists(p)) else None
+
+
+def parse_av_params(q):
+    try:
+        t = float(q.get("t", 0))
+    except (TypeError, ValueError):
+        raise ValueError("bad t")
+    if t < 0:
+        raise ValueError("bad t")
+    try:
+        w = int(q.get("w", 320))
+        h = int(q.get("h", 180))
+        fps = int(q.get("fps", 10))
+        qv = int(q.get("q", 8))
+        rate = int(q.get("rate", 22050))
+        video = int(q.get("video", 1))
+        audio = int(q.get("audio", 1))
+        acodec = str(q.get("acodec", "pcm")).lower()
+    except (TypeError, ValueError):
+        raise ValueError("bad params")
+    if not (1 <= w <= 480):
+        raise ValueError("bad w")
+    if not (1 <= h <= 360):
+        raise ValueError("bad h")
+    if not (1 <= fps <= 30):
+        raise ValueError("bad fps")
+    if not (2 <= qv <= 31):
+        raise ValueError("bad q")
+    if rate not in (8000, 11025, 16000, 22050, 32000, 44100):
+        raise ValueError("bad rate")
+    if video not in (0, 1) or audio not in (0, 1):
+        raise ValueError("bad video/audio")
+    if video == 0 and audio == 0:
+        raise ValueError("no streams")
+    if acodec not in ("pcm", "adpcm"):
+        raise ValueError("bad acodec")
+    return {"t": t, "w": w, "h": h, "fps": fps, "q": qv, "rate": rate, "video": video, "audio": audio, "acodec": acodec}
+
+
+def _fmt_secs(t):
+    s = "%.3f" % t
+    s = s.rstrip("0").rstrip(".")
+    return s if s else "0"
+
+
+def _av_sources(sess, sid, params):
+    video = params["video"] == 1
+    audio = params["audio"] == 1
+    h = params["h"]
+    vurl = None
+    aurl = None
+    vgroup = None
+    if sess.get("hls"):
+        try:
+            up = upstream_master(sess, sid)
+        except Exception:
+            up = None
+        if up:
+            if video:
+                avc = [(a, u) for (a, u) in up["variants"] if "avc1" in (attr(a, "CODECS") or "") and u]
+                if avc:
+                    cands = [x for x in avc if variant_height(x[0]) >= h]
+                    if cands:
+                        choice = min(cands, key=lambda x: int(attr(x[0], "BANDWIDTH") or 0))
+                    else:
+                        choice = max(avc, key=lambda x: (variant_height(x[0]), int(attr(x[0], "BANDWIDTH") or 0)))
+                    vurl = choice[1]
+                    vgroup = attr(choice[0], "AUDIO")
+            if audio:
+                pool = up["audio"]
+                if video and vgroup:
+                    gpool = [x for x in pool if attr(x[0], "GROUP-ID") == vgroup]
+                    if gpool:
+                        pool = gpool
+                track_id = choose_audio(sess.get("audioTracks") or [], "", "ja")
+                chosen = None
+                best = -1
+                for (a, u) in pool:
+                    if not u:
+                        continue
+                    content_id = attr(a, "YT-EXT-AUDIO-CONTENT-ID")
+                    score = 0
+                    if track_id and content_id == track_id:
+                        score = 3
+                    elif not track_id and (attr(a, "DEFAULT") or "").upper() == "YES":
+                        score = 2
+                    else:
+                        score = 1
+                    if score > best:
+                        best = score
+                        chosen = (a, u)
+                if chosen is not None:
+                    aurl = chosen[1]
+    base = sess.get("hls")
+    if video and not vurl:
+        vurl = sess.get("video") or sess.get("prog") or sess.get("hls")
+    if audio and not aurl:
+        aurl = sess.get("prog") or sess.get("video") or sess.get("hls")
+    if vurl and not (str(vurl).startswith("http://") or str(vurl).startswith("https://")):
+        vurl = urllib.parse.urljoin(base, vurl) if base else vurl
+    if aurl and not (str(aurl).startswith("http://") or str(aurl).startswith("https://")):
+        aurl = urllib.parse.urljoin(base, aurl) if base else aurl
+    return vurl, aurl
+
+
+def stream_av(out, sess, sid, params, head_only=False):
+    video = params["video"] == 1
+    audio = params["audio"] == 1
+    acodec = params.get("acodec", "pcm")
+    use_adpcm = (acodec == "adpcm" and _audioop is not None)
+    adpcm_state = (0, 0)
+    t = params["t"]
+    w = params["w"]
+    h = params["h"]
+    fps = params["fps"]
+    q = params["q"]
+    rate = params["rate"]
+
+    ffmpeg = ffmpeg_path()
+    if not ffmpeg:
+        return False
+    vurl, aurl = _av_sources(sess, sid, params)
+    if video and not vurl:
+        return False
+    if audio and not aurl:
+        return False
+
+    posix = (os.name == "posix")
+    tmp_audio = None
+    if posix:
+        vr, vw = os.pipe()
+        if audio:
+            ar, aw = os.pipe()
+        else:
+            ar, aw = None, None
+    else:
+        vr, vw = None, None
+        ar, aw = None, None
+        # Windows fallback: stdout for the first enabled stream, temp file for the second
+        if video and audio:
+            tmp_audio = tempfile.mktemp(prefix="ptav_")
+            try:
+                open(tmp_audio, "wb").close()
+            except OSError:
+                pass
+        # targets resolved below
+
+    seeking = t > 0.5
+    pre = min(t, 6.5) if (seeking and video) else 0.0
+    if not video:
+        pre = 0.0
+        seeking = t > 0.5
+    # if no video but seeking, audio still seeks
+    ua = sess["ua"]
+    argv = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-nostats", "-y", "-probesize", "32", "-analyzeduration", "0", "-flush_packets", "1", "-threads", "1", "-sws_flags", SWS_FLAGS]
+
+    video_map = None
+    audio_map = None
+    if video:
+        if str(vurl).startswith("http"):
+            argv += ["-user_agent", ua]
+        if seeking:
+            argv += ["-seek_timestamp", "1", "-thread_queue_size", "64"]
+            if t - pre > 0.01:
+                argv += ["-ss", _fmt_secs(t - pre)]
+            if pre > 0:
+                argv += ["-itsoffset", "-" + _fmt_secs(pre)]
+        else:
+            argv += ["-seek_timestamp", "1", "-thread_queue_size", "64"]
+        argv += ["-c:v", "h264", "-threads", "1", "-i", vurl]
+        video_map = "0:v:0"
+    if audio:
+        if str(aurl).startswith("http"):
+            argv += ["-user_agent", ua]
+        argv += ["-seek_timestamp", "1", "-thread_queue_size", "64"]
+        if seeking:
+            argv += ["-ss", _fmt_secs(t)]
+        argv += ["-i", aurl]
+        audio_map = ("1:a:0" if video else "0:a:0")
+
+    # filters
+    vf = []
+    if video:
+        if seeking and pre > 0:
+            vf.append("trim=start=0")
+        else:
+            vf.append("setpts='PTS-if(gt(STARTPTS*TB,3.0),STARTPTS,0)'")
+        vf.append("scale=%d:%d:force_original_aspect_ratio=decrease:flags=%s" % (w, h, SWS_FLAGS))
+        vf.append("pad=%d:%d:(ow-iw)/2:(oh-ih)/2" % (w, h))
+        vf.append("fps=fps=%d:start_time=0" % fps)
+        vf.append("format=yuvj420p")   # explicit final format, the same as -pix_fmt below
+    af = []
+    if audio:
+        if not (seeking and pre > 0):
+            af.append("asetpts='PTS-if(gt(STARTPTS*TB,3.0),STARTPTS,0)'")
+        af.append("aresample=async=1:first_pts=0")
+
+    if posix:
+        v_target = "pipe:%d" % vw
+        a_target = ("pipe:%d" % aw) if (audio and aw is not None) else None
+        pass_fds = [vw]
+        if audio and aw is not None:
+            pass_fds.append(aw)
+    else:
+        pass_fds = ()
+        if video and audio:
+            v_target = "pipe:1"
+            a_target = tmp_audio
+        elif video:
+            v_target = "pipe:1"
+            a_target = None
+        else:
+            v_target = None
+            a_target = "pipe:1"
+    if video:
+        argv += ["-map", video_map, "-an", "-sn", "-pix_fmt", "yuvj420p"]
+        if vf:
+            argv += ["-vf", ",".join(vf)]
+        argv += ["-r", str(fps), "-q:v", str(q), "-threads", "1", "-f", "image2pipe", "-c:v", "mjpeg", v_target]
+    if audio:
+        argv += ["-map", audio_map, "-vn", "-sn", "-ac", "1", "-ar", str(rate)]
+        if af:
+            argv += ["-af", ",".join(af)]
+        argv += ["-threads", "1", "-f", "s16le", a_target]
+
+    # write HTTP header
+    out.write(b"Status: 200 OK\r\nContent-Type: application/x-podtube-av\r\nCache-Control: no-store\r\n\r\n")
+    out.flush()
+    if head_only:
+        if posix:
+            for fd in (vw, aw):
+                if fd is not None:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+        return True
+
+    proc = None
+    win_stdout = (subprocess.PIPE if (not posix and ("pipe:1" in (v_target, a_target))) else subprocess.DEVNULL)
+    try:
+        proc = subprocess.Popen(argv, stdout=win_stdout, stderr=subprocess.DEVNULL,
+                                pass_fds=pass_fds, bufsize=0)
+    except Exception:
+        if posix:
+            for fd in (vw, aw, vr, ar):
+                if fd is not None:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+        return False
+
+    # close write ends in parent (posix)
+    if posix:
+        try:
+            os.close(vw)
+        except OSError:
+            pass
+        vw = None
+        if audio:
+            try:
+                os.close(aw)
+            except OSError:
+                pass
+            aw = None
+    else:
+        # set read fds from stdout / temp file
+        if video and audio:
+            vr = proc.stdout.fileno()
+            for _ in range(100):
+                if os.path.exists(tmp_audio):
+                    break
+                time.sleep(0.05)
+            ar = os.open(tmp_audio, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+        elif video:
+            vr = proc.stdout.fileno()
+        else:
+            ar = proc.stdout.fileno()
+
+    flags = (1 if video else 0) | (2 if audio else 0)
+    if audio and use_adpcm:
+        flags |= 0x04
+    dur_ms = int((sess.get("duration") or 0) * 1000)
+    start_ms = int(t * 1000)
+    out.write(struct.pack("<4sBBHHBBIII", b"PTAV", 1, flags, w, h, fps, 1, rate, start_ms, dur_ms))
+    out.flush()
+
+    vbuf = bytearray()
+    abuf = bytearray()
+    vframes = 0
+    asamples = 0
+    block_samples = max(2, (int(rate * 0.1) // 2) * 2)
+    block_bytes = block_samples * 2
+
+    vqueue = []
+    aqueue = []
+    video_eof = (not video)
+    audio_eof = (not audio)
+    last_pts = None
+    vr_closed = False
+    ar_closed = False
+
+    def try_flush():
+        nonlocal last_pts
+        while True:
+            v0 = vqueue[0] if vqueue else None
+            a0 = aqueue[0] if aqueue else None
+            pick = None
+            if v0 and a0:
+                if v0[0] <= a0[0]:
+                    pick = vqueue.pop(0)
+                else:
+                    pick = aqueue.pop(0)
+            elif v0 and (audio_eof or not audio):
+                pick = vqueue.pop(0)
+            elif a0 and (video_eof or not video):
+                pick = aqueue.pop(0)
+            else:
+                break
+            pts = pick[0]
+            typ = pick[1]
+            payload = pick[2]
+            if last_pts is not None and pts < last_pts:
+                pts = last_pts
+            out.write(struct.pack("<B3sII", ord(typ), b"\\x00\\x00\\x00", pts, len(payload)))
+            if payload:
+                out.write(payload)
+            out.flush()
+            last_pts = pts
+
+    disconnected = False
+    try:
+        if not posix:
+            if vr is not None:
+                try:
+                    os.set_blocking(vr, False)
+                except (OSError, ValueError):
+                    pass
+        while not (video_eof and audio_eof and not vqueue and not aqueue):
+            if posix:
+                readable = []
+                if video and not video_eof and vr is not None and not vr_closed:
+                    readable.append(vr)
+                if audio and not audio_eof and ar is not None and not ar_closed:
+                    readable.append(ar)
+                if readable:
+                    try:
+                        rlist, _, _ = select.select(readable, [], [], 0.5)
+                    except Exception:
+                        rlist = []
+                else:
+                    rlist = []
+                    time.sleep(0.05)
+            else:
+                rlist = []
+                if video and not video_eof and vr is not None and not vr_closed:
+                    rlist.append(vr)
+                if audio and not audio_eof and ar is not None and not ar_closed:
+                    rlist.append(ar)
+                # we will poll each fd below; sleep a bit to avoid busy loop
+                time.sleep(0.02)
+            for fd in rlist:
+                try:
+                    data = os.read(fd, 65536)
+                except BlockingIOError:
+                    data = None
+                except OSError:
+                    data = b""
+                if data is None:
+                    if fd == vr:
+                        pass
+                    continue
+                if (not posix) and data == b"" and fd == vr:
+                    pass
+                if not data:
+                    if (not posix) and proc.poll() is None and fd == ar and tmp_audio:
+                        time.sleep(0.1)
+                        continue
+                    if fd == vr:
+                        video_eof = True
+                        vr_closed = True
+                    else:
+                        audio_eof = True
+                        ar_closed = True
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                    if fd == vr:
+                        vr = None
+                    else:
+                        ar = None
+                    continue
+                if fd == vr:
+                    vbuf.extend(data)
+                    while True:
+                        si = vbuf.find(b"\xff\xd8")
+                        if si < 0:
+                            if len(vbuf) > 2:
+                                del vbuf[:-2]
+                            break
+                        ei = vbuf.find(b"\xff\xd9", si + 2)
+                        if ei < 0:
+                            if si > 0:
+                                del vbuf[:si]
+                            break
+                        frame = bytes(vbuf[si:ei + 2])
+                        del vbuf[:ei + 2]
+                        pts = start_ms + int(vframes * 1000.0 / fps)
+                        vqueue.append((pts, "V", frame))
+                        vframes += 1
+                else:
+                    abuf.extend(data)
+                    while len(abuf) >= block_bytes:
+                        chunk = bytes(abuf[:block_bytes])
+                        del abuf[:block_bytes]
+                        pts = start_ms + int(asamples * 1000.0 / rate)
+                        if use_adpcm:
+                            st_before = adpcm_state
+                            adpcm_bytes, new_state = _audioop.lin2adpcm(chunk, 2, adpcm_state)
+                            adpcm_state = new_state
+                            payload = struct.pack("<hBB", st_before[0], st_before[1], 0) + adpcm_bytes
+                            aqueue.append((pts, "P", payload))
+                        else:
+                            aqueue.append((pts, "A", chunk))
+                        asamples += block_samples
+            try_flush()
+            # if proc died and pipes closed, loop condition handles
+        try_flush()
+        # send E
+        epts = last_pts if last_pts is not None else start_ms
+        out.write(struct.pack("<B3sII", ord("E"), b"\\x00\\x00\\x00", epts, 0))
+        out.flush()
+    except (BrokenPipeError, ConnectionError):
+        disconnected = True
+    except OSError as e:
+        # could be broken pipe
+        disconnected = True
+    except Exception as e:
+        try:
+            xpts = last_pts if last_pts is not None else start_ms
+            msg = json.dumps({"code": "stream", "message": str(e)})
+            payload = msg.encode("utf-8")
+            out.write(struct.pack("<B3sII", ord("X"), b"\\x00\\x00\\x00", xpts, len(payload)))
+            out.write(payload)
+            out.flush()
         except Exception:
             pass
-    return status
+    finally:
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                pass
+        for fd in (vr, ar):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        if (not posix) and tmp_audio:
+            try:
+                if os.path.exists(tmp_audio):
+                    os.remove(tmp_audio)
+            except OSError:
+                pass
+    return True

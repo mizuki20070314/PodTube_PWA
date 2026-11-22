@@ -1,0 +1,19 @@
+# search: 's' -> type "yoru" -> shot suggestions -> Enter -> results shot -> 'f' filter sheet shot
+boot
+wait 2000
+key s
+wait 600
+text "yoru"
+wait 2000
+shot search_suggestions
+key ENTER
+wait 4000
+shot search_results
+key f
+wait 800
+shot search_filter
+key BACKSPACE
+wait 300
+key BACKSPACE
+wait 300
+check no_crash

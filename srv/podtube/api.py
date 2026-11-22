@@ -1,7 +1,8 @@
 """CGI entry: routes `api.cgi/<route>` to the typed endpoints, the account calls and the media relay.
 
 Every answer is JSON (errors: {"error": {"code", "message", "status"}}) except the media: playlists, segments.
-The access key (config.json) is required for everything except /health, /unlock and the media of a live session.
+The access key (config.json) is required for everything except /health, /unlock, the media of a live session and the
+keyless image relay (img: channel avatars and thumbnails for the device, see serve_img).
 """
 import gzip
 import json
@@ -10,16 +11,18 @@ import re
 import sys
 import time
 import traceback
+import urllib.error
 import urllib.parse
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 from . import VERSION, account, config, hls, parsers, yt
 from .innertube import InnerTube, InnerTubeError
-from .util import HttpError, format_duration, is_video_id, parse_json, request
+from .util import HttpError, format_duration, is_video_id, parse_json, request, ssl_context
 
 REASONS = {200: "OK", 204: "No Content", 206: "Partial Content", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found",
            405: "Method Not Allowed", 410: "Gone", 422: "Unprocessable Entity", 429: "Too Many Requests",
-           500: "Internal Server Error", 502: "Bad Gateway", 503: "Service Unavailable"}
+           500: "Internal Server Error", 501: "Not Implemented", 502: "Bad Gateway", 503: "Service Unavailable"}
 ERROR_STATUS = {"auth": 401, "locked": 401, "botcheck": 429, "unplayable": 422, "empty": 404, "http": 502, "api": 502,
                 "parse": 502, "bad": 400, "notfound": 404}
 
@@ -528,6 +531,8 @@ POST_ROUTES = {
 # ---------------------------------------------------------------------------------------------------------------------
 
 _HLS_PATH = re.compile(r"^/hls/([A-Za-z0-9_-]{16,48})/(.*)$")
+_MJPEG_PATH = re.compile(r"^/mjpeg/([A-Za-z0-9_-]{16,48})$")
+_AV_PATH = re.compile(r"^/av/([A-Za-z0-9_-]{16,48})$")
 
 
 def serve_hls(req, out):
@@ -578,6 +583,169 @@ def serve_hls(req, out):
     respond_error(out, req, "notfound", "no such media", 404)
 
 
+def serve_av(req, out):
+    m = _AV_PATH.match(req.path)
+    if not m:
+        respond_error(out, req, "bad", "bad path", 400)
+        return
+    sid = m.group(1)
+    sess = hls.load(sid)
+    if sess is None:
+        respond_error(out, req, "notfound", "session expired", 410)
+        return
+    try:
+        params = hls.parse_av_params(req.query)
+    except (ValueError, TypeError) as e:
+        respond_error(out, req, "bad", str(e) or "bad params", 400)
+        return
+    ff = hls.ffmpeg_path()
+    if not ff:
+        respond_error(out, req, "no_ffmpeg", "ffmpeg not available", 501)
+        return
+    if not hls.stream_av(out, sess, sid, params, req.method == "HEAD"):
+        respond_error(out, req, "notfound", "AV unavailable", 404)
+
+
+def serve_mjpeg(req, out):
+    m = _MJPEG_PATH.match(req.path)
+    sess = hls.load(m.group(1))
+    if sess is None:
+        respond_error(out, req, "notfound", "session expired", 410)
+        return
+    if not hls.stream_mjpeg(out, sess, m.group(1), req.query.get("w", 466), req.query.get("h", 466),
+                            req.query.get("fps", 5), req.method == "HEAD"):
+        respond_error(out, req, "notfound", "MJPEG unavailable", 404)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# image relay (keyless). The device fetches channel avatars and thumbnails over plain HTTP, and some image paths (the
+# /ytc/ avatars) answer 400 to plain HTTP. The device asks this route instead, and the server fetches the image over
+# https. It is not an open proxy: https only, five image hosts, three image types, a 512 KB cap, and every redirect hop
+# is checked against the same rules.
+# ---------------------------------------------------------------------------------------------------------------------
+
+IMG_HOSTS = frozenset(["i.ytimg.com", "i9.ytimg.com", "yt3.ggpht.com", "yt3.googleusercontent.com",
+                       "lh3.googleusercontent.com"])
+IMG_TYPES = frozenset(["image/jpeg", "image/png", "image/webp"])
+IMG_MAX_BYTES = 512 * 1024
+IMG_MAX_URL = 1024                  # characters of the image URL (the query parameter u)
+IMG_MAX_HOPS = 3                    # redirects followed, each one checked
+IMG_TIMEOUT = 15                    # seconds, per hop
+IMG_CACHE = "public, max-age=86400"
+IMG_UA = "PodTube-relay/1.0"
+IMG_ACCEPT = "image/jpeg,image/png;q=0.9,*/*;q=0.1"   # probed 2026-11-21: every valid size suffix answers image/jpeg
+_IMG_BAD_CHARS = re.compile(r"[\x00-\x20\x7f\\]")     # controls, space, DEL and backslash
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib would follow redirects on its own. The relay checks every hop, so the handler stops at each 3xx."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class ImgRefused(Exception):
+    """The upstream answered, but with nothing the relay passes on: not an allowed image type, too large, or a redirect
+    to a host that is not allowed."""
+
+    def __init__(self, message):
+        Exception.__init__(self, message)
+        self.message = message
+
+
+_img_opener = None
+
+
+def _img_open(url):
+    global _img_opener
+    if _img_opener is None:
+        _img_opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=ssl_context()))
+    req = urllib.request.Request(url, headers={"User-Agent": IMG_UA, "Accept": IMG_ACCEPT,
+                                               "Accept-Encoding": "identity"})
+    return _img_opener.open(req, timeout=IMG_TIMEOUT)
+
+
+def img_url_ok(u):
+    """The https URL the relay may fetch, or Err (400): exactly one of the image hosts, no userinfo, no port."""
+    if not u or len(u) > IMG_MAX_URL or _IMG_BAD_CHARS.search(u):
+        raise Err("bad", "bad image url", 400)
+    try:
+        p = urllib.parse.urlsplit(u)
+        port = p.port
+    except ValueError:
+        raise Err("bad", "bad image url", 400)
+    host = p.hostname or ""
+    if (p.scheme != "https" or port is not None or p.username is not None or p.password is not None
+            or p.fragment or p.netloc.lower() != host):
+        raise Err("bad", "https image url required", 400)
+    if host not in IMG_HOSTS:
+        raise Err("bad", "host not allowed", 400)
+    return u
+
+
+def img_fetch(u):
+    """Fetches an allowed image URL and returns (content type, body). Redirects are followed to allowed hosts only.
+    Raises HttpError (the upstream answered with an error status), ImgRefused, or OSError (no answer at all)."""
+    cur = u
+    for _ in range(IMG_MAX_HOPS + 1):
+        try:
+            with _img_open(cur) as r:
+                if r.status != 200:
+                    raise HttpError(r.status)
+                ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                if ctype not in IMG_TYPES:
+                    raise ImgRefused("not an image the relay passes on")
+                cl = r.headers.get("Content-Length") or ""
+                if cl.isdigit() and int(cl) > IMG_MAX_BYTES:
+                    raise ImgRefused("image too large")
+                body = r.read(IMG_MAX_BYTES + 1)
+                if len(body) > IMG_MAX_BYTES:
+                    raise ImgRefused("image too large")
+                return ctype, body
+        except urllib.error.HTTPError as e:
+            location = e.headers.get("Location") or ""
+            code = e.code
+            e.close()
+            if code not in (301, 302, 303, 307, 308):
+                raise HttpError(code)
+            nxt = urllib.parse.urljoin(cur, location)
+            try:
+                img_url_ok(nxt)
+            except Err:
+                raise ImgRefused("redirect to a host that is not allowed")
+            cur = nxt
+    raise ImgRefused("too many redirects")
+
+
+def serve_img(req, out):
+    """GET|HEAD api.cgi/img?u=<https image URL>: the image as the server fetched it (JPEG for the avatars)."""
+    u = req.query.get("u", "")
+    try:
+        u = img_url_ok(u)
+        ctype, body = img_fetch(u)
+    except Err as e:
+        respond_error(out, req, e.code, e.message, e.status)
+        return
+    except ImgRefused as e:
+        config.log("img %s refused: %s" % (urllib.parse.urlsplit(u).hostname, e.message))
+        respond_error(out, req, "http", e.message, 502)
+        return
+    except HttpError as e:
+        config.log("img %s upstream HTTP %d" % (urllib.parse.urlsplit(u).hostname, e.status))
+        if e.status in (404, 410):
+            respond_error(out, req, "notfound", "upstream HTTP %d" % e.status, 404)
+        else:
+            respond_error(out, req, "http", "upstream HTTP %d" % e.status, 502)
+        return
+    except OSError:
+        respond_error(out, req, "http", "upstream unreachable", 502)
+        return
+    _write_head(out, 200, [("Content-Type", ctype), ("Cache-Control", IMG_CACHE),
+                           ("X-Content-Type-Options", "nosniff"), ("Content-Length", str(len(body)))])
+    if req.method != "HEAD":
+        out.write(body)
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # dispatch
 # ---------------------------------------------------------------------------------------------------------------------
@@ -603,6 +771,24 @@ def handle(env, stdin, stdout):
                 respond_error(out, req, "bad", "method not allowed", 405)
                 return
             serve_hls(req, out)
+            return
+        if route.startswith("mjpeg/"):
+            if req.method not in ("GET", "HEAD"):
+                respond_error(out, req, "bad", "method not allowed", 405)
+                return
+            serve_mjpeg(req, out)
+            return
+        if route.startswith("av/"):
+            if req.method not in ("GET", "HEAD"):
+                respond_error(out, req, "bad", "method not allowed", 405)
+                return
+            serve_av(req, out)
+            return
+        if route == "img":                                   # channel avatars and thumbnails: keyless, see serve_img
+            if req.method not in ("GET", "HEAD"):
+                respond_error(out, req, "bad", "method not allowed", 405)
+                return
+            serve_img(req, out)
             return
         if route == "unlock":
             key = req.body.get("key") or ""

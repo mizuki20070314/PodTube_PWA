@@ -1,0 +1,29 @@
+# home: navigate to home if possible, shot, open first list item, info, comments, back out
+boot
+wait 2000
+# Go home (defensive if not already).
+key h
+wait 1500
+shot home
+# Enter list zone and open first item.
+key DOWN
+wait 200
+key CLICK
+wait 4000
+shot watch_player
+# Toggle info page.
+key i
+wait 800
+shot watch_info
+# Open comments if a token exists.
+key c
+wait 2500
+shot comments
+key BACKSPACE
+wait 400
+# Back to player/info, then home.
+key BACKSPACE
+wait 400
+key h
+wait 500
+check no_crash

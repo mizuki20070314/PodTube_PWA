@@ -8,6 +8,7 @@
 
 - 公開先: <https://my-dev.sakura.ne.jp/podtube/>(さくらのレンタルサーバ、`~/www/podtube/`)
 - **M17(Rockchip RK3126C の Linux ハンドヘルド)版クライアント**: [`m17/`](m17/)(LÖVE + ffmpeg + ALSA。このサーバーの `api.cgi` をそのまま使います。音ズレの自動修復・オフライン再生つき。作り方と使い方は [`m17/README.md`](m17/README.md))
+- **T-Deck Plus(ESP32-S3)版クライアント**: [`tdeck/`](tdeck/)(ネイティブのファームウェア。映像は JPEG、音声は ADPCM を PTAV の 1 本のストリームで受け取ります。作り方と使い方は [`tdeck/README.md`](tdeck/README.md))
 - アクセスキー: サーバーの `~/.podtube/config.json` の `access_key`。**初回だけ** `https://my-dev.sakura.ne.jp/podtube/#key=<キー>` を開くと、端末に覚えます(アドレスの `#key=…` はすぐ消えます)。
 - ホーム画面に追加: iPhone / iPad は Safari の共有 → 「ホーム画面に追加」、Android の Chrome は「アプリをインストール」、PC の Chrome / Edge はアドレスバーのインストールボタン。
 
@@ -70,6 +71,38 @@ javascript:location.href='https://my-dev.sakura.ne.jp/podtube/?url='+encodeURICo
 - 原作が「できないこと」としている項目(コメントの投稿、ライブチャット、低評価数の表示、ショートの履歴記録など)は、同じく未対応です。
 - 音声の選択は、サーバーが HLS から 1 本だけ残して返すため、切り替えるとその位置からマニフェストを読み直します(再生位置は保ちます)。
 
+## T-Deck 向けの A/V ストリーム (`av/`) と画像の中継 (`img`)
+
+[T-Deck Plus 版](tdeck/)のための、キーの要らない中継です。どちらも端末が平文 HTTP で呼びます。
+
+### `av/<sid>`: 映像と音声を 1 本のストリームに
+
+`play?v=` で開いたセッションの映像と音声を、`GET|HEAD api.cgi/av/<sid>` で 1 本の `application/x-podtube-av` にまとめます。キーは要りません(セッション ID が鍵の役目をします)。形式は [`tdeck/DESIGN.md` §3.1](tdeck/DESIGN.md)(PTAV)です。映像は JPEG(ベースライン、4:2:0)、音声は PCM か IMA-ADPCM です。
+
+| パラメータ | 既定 | 範囲・意味 |
+|---|---|---|
+| `t` | 0 | 開始位置(秒、0 以上) |
+| `w` / `h` | 320 / 180 | 映像の大きさ(1〜480 / 1〜360)。アスペクト比を保って収め、残りは黒で埋めます |
+| `fps` | 10 | 1〜30 |
+| `q` | 8 | JPEG 品質(ffmpeg の `-q:v`。2〜31、小さいほど高画質) |
+| `rate` | 22050 | 音声のサンプリング周波数(8000・11025・16000・22050・32000・44100) |
+| `video` / `audio` | 1 / 1 | 0 か 1(両方 0 は不可) |
+| `acodec` | `pcm` | `pcm` か `adpcm`(T-Deck 版は `adpcm` を要求します) |
+
+- ffmpeg が必要です(`PATH` の `ffmpeg`、または `~/.local/bin/ffmpeg`)。無いと HTTP 501 を返します。
+- Sakura のサーバーの ffmpeg(6.1.1)は、既定の yuv420p → yuvj420p 変換で緑とマゼンタの縞を出すので、スケーラに `-sws_flags bicubic+accurate_rnd` を使い、最後に `format=yuvj420p` を明示しています。
+- `mjpeg/` も従来どおり使えます。
+
+### `img?u=`: 画像の中継
+
+`GET|HEAD api.cgi/img?u=<https の画像 URL>` は、サーバーが画像を取って返します(キーは不要)。取れるのは次の 5 つのホストだけです。
+
+`i.ytimg.com`、`i9.ytimg.com`、`yt3.ggpht.com`、`yt3.googleusercontent.com`、`lh3.googleusercontent.com`
+
+返すのは JPEG・PNG・WebP で、512 KB まで。リダイレクトは 3 回まで、移動先も同じ規則で確かめます。
+
+端末が直接取れない画像のための中継です。`/ytc/` のアバターは平文 HTTP だと 400 が返るため、この中継を使います。
+
 ## 運用
 
 サーバー側の設定は `~/.podtube/config.json`(最初の配備で一度だけ作られ、更新では上書きされません)。
@@ -103,6 +136,8 @@ python tests/t_sheet.py [URL]                  # 下から出るシート(チャ
 python tests/t_history.py [URL]                # ログイン中の履歴に端末の再生を時刻に合わせて入れる(作った例と偽のアカウント応答で 29 項目)
 python tests/t_embed.py [URL]                  # サーバーが断られたとき埋め込みプレーヤーに切り替わる(サーバーの応答だけ偽、埋め込みは本物。35 項目)
 PT_KEY=<鍵> python tests/live_embed.py         # 本番で、サーバーが実際に断る動画を再生して、埋め込みに切り替わるか
+python tests/ptav_check.py <APIのURL> <キー> [--fps 30] [--acodec adpcm]   # T-Deck の PTAV ストリームの通し検査
+python tests/img_relay_check.py [--live [base]]  # api.cgi/img の中継の検査(オフライン 55 項目。--live で実際の URL も)
 python build/build_web.py                      # build/out/web に書き出す
 ```
 

@@ -1,0 +1,43 @@
+# setup: navigate setup screens defensively (whatever state the board is in)
+boot
+wait 2000
+# Try to back out of any setup screen first.
+key ESC
+wait 300
+key BACKSPACE
+wait 300
+shot setup_after_back
+# Open settings, then Wi-Fi/server setup sub-screens.
+key ,
+wait 800
+shot settings_main
+# Move down to Wi-Fi row (index ~12) and open.
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+wait 200
+key ENTER
+wait 800
+shot wifi_setup_from_settings
+key BACKSPACE
+wait 300
+# Server setup row is just below Wi-Fi.
+key DOWN
+wait 200
+key ENTER
+wait 800
+shot server_setup_from_settings
+key BACKSPACE
+wait 300
+key BACKSPACE
+wait 300
+check no_crash

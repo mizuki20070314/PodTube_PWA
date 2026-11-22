@@ -9,3 +9,6 @@ tests/work/
 node_modules/
 *.secret
 .dev-server.*
+.pio/
+esp32/podtube_amoled/config.h
+backups/

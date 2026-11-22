@@ -1,0 +1,38 @@
+{
+  "note": "Synthetic test pictures only. Each one is computed from a formula by the generator named here. No video, server or third-party image content.",
+  "pictures": [
+    {
+      "file": "smooth_320x180.jpg",
+      "width": 320,
+      "height": 180,
+      "subsampling": "4:2:0",
+      "baseline": true,
+      "bytes": 6365,
+      "generator": "make_video_reference.py",
+      "quality": 90,
+      "reference": "smooth_320x180.ref.ppm"
+    },
+    {
+      "file": "texture_320x180.jpg",
+      "width": 320,
+      "height": 180,
+      "subsampling": "4:2:0",
+      "baseline": true,
+      "bytes": 10281,
+      "generator": "make_video_reference.py",
+      "quality": 65,
+      "reference": "texture_320x180.ref.ppm"
+    },
+    {
+      "file": "selftest_320x180.jpg",
+      "width": 320,
+      "height": 180,
+      "subsampling": "4:2:0",
+      "baseline": true,
+      "bytes": 9719,
+      "generator": "make_jpeg_selftest.py",
+      "quality": 90,
+      "reference": "src/player/jpeg_selftest_data.h (scalar decode, every 4th pixel)"
+    }
+  ]
+}

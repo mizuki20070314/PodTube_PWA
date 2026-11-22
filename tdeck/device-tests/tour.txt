@@ -1,0 +1,126 @@
+# tour: walk the whole UI on the board and shoot every screen, then one contact sheet.
+# Needs Wi-Fi and the PodTube server (compile-time config or saved in NVS).
+# keys / text / open / nav / search wait for the board's OK, so only the waits
+# are timing guesses (network loads and animations).
+# Known limits seen in the source (not caused by the test):
+#  - SHOT copies the LGFX back buffer. The fullscreen player draws straight to the
+#    LCD, so the video shots show the last UI frame, not the picture.
+#  - video_menu.cpp pops the screen it has just pushed, so "Open channel" shows the
+#    menu again. The state check below FAILs until that is fixed.
+#  - HwTestScreen has no Backspace exit, so the tour leaves it with nav home.
+boot
+wait 30000
+check boot
+
+# 1. Home: scroll the list, open the first video, then the info page and comments.
+nav home
+wait 3000
+state home screen=HomeScreen
+shot 01_home
+keys DOWN DOWN DOWN
+wait 800
+shot 02_home_scrolled
+keys UP UP UP CLICK
+wait 12000
+state watch screen=WatchScreen
+shot 03_watch_12s
+wait 8000
+shot 04_watch_20s
+keys i
+wait 1500
+shot 05_watch_info
+keys c
+wait 3000
+state comments screen=CommentsScreen
+shot 06_comments
+keys BACKSPACE
+wait 800
+shot 07_back_to_info
+keys BACKSPACE BACKSPACE
+wait 800
+nav home
+check home
+
+# 2. Search: type and submit with Enter, then the direct SEARCH route.
+nav search
+wait 800
+state search screen=SearchScreen
+text yorushika
+wait 1500
+shot 08_search_typed
+keys ENTER
+wait 4000
+state results_typed screen=ResultsScreen
+shot 09_results_typed
+keys BACKSPACE
+wait 500
+nav home
+search yorushika
+wait 4000
+state results_direct screen=ResultsScreen
+shot 10_results_direct
+check results
+
+# 3. Video menu on the focused result, then Open channel (menu row 2).
+keys m
+wait 800
+state video_menu screen=VideoMenuScreen
+shot 11_video_menu
+keys DOWN DOWN CLICK
+wait 4000
+state channel screen=ChannelScreen
+shot 12_after_open_channel
+keys BACKSPACE
+wait 500
+nav home
+check channel
+
+# 4. Library: History (row 0), then Sign in. Sign in is second from the bottom
+#    whether or not an account is signed in, so 8 DOWN presses clamp to About
+#    and one UP lands on Sign in.
+nav library
+wait 800
+state library screen=LibraryScreen
+shot 13_library
+keys CLICK
+wait 1200
+state history screen=HistoryScreen
+shot 14_history
+keys BACKSPACE
+wait 500
+keys DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN UP CLICK
+wait 1200
+state signin screen=SignInScreen
+shot 15_signin
+keys BACKSPACE
+wait 500
+nav home
+check library
+
+# 5. Settings: row 15 = hardware test, row 16 = diagnostics, row 17 = about.
+nav settings
+wait 800
+state settings screen=SettingsScreen
+shot 16_settings
+keys DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN CLICK
+wait 1000
+state hwtest screen=HwTestScreen
+shot 17_hwtest
+nav home
+nav settings
+keys DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN CLICK
+wait 1000
+state diag screen=DiagScreen
+shot 18_diag
+keys BACKSPACE
+wait 500
+keys DOWN CLICK
+wait 1000
+state about screen=AboutScreen
+shot 19_about
+keys BACKSPACE
+wait 500
+nav home
+check settings
+
+contact tour_contact

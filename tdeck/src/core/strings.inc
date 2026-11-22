@@ -1,0 +1,46 @@
+// Central i18n table. Append new entries as:
+//   X(KEY_NAME, "japanese", "english")
+// The key becomes an enum value i18n::Key::KEY_NAME (via i18n.h) and
+// entries in the JA/EN arrays (via i18n.cpp).
+
+X(K_APP_TITLE, "PodTube", "PodTube")
+X(K_OK, "OK", "OK")
+X(K_CANCEL, "キャンセル", "Cancel")
+X(K_BACK, "戻る", "Back")
+X(K_SAVE, "保存", "Save")
+X(K_TEST, "テスト", "Test")
+X(K_CONNECT, "接続", "Connect")
+X(K_SCAN, "スキャン", "Scan")
+X(K_WIFI_SETUP, "Wi-Fi設定", "Wi-Fi Setup")
+X(K_WIFI_SSID, "SSID", "SSID")
+X(K_WIFI_PASSWORD, "パスワード", "Password")
+X(K_WIFI_CONNECTING, "接続中...", "Connecting...")
+X(K_SERVER_SETUP, "サーバ設定", "Server Setup")
+X(K_SERVER_URL, "URL", "URL")
+X(K_ACCESS_KEY, "アクセスキー", "Access Key")
+X(K_HL, "言語", "Language")
+X(K_GL, "地域", "Region")
+X(K_TEST_CONNECTION, "接続テスト", "Test Connection")
+X(K_CONNECTION_OK, "接続OK", "Connection OK")
+X(K_CONNECTION_FAIL, "接続失敗", "Connection Failed")
+X(K_HOME, "ホーム", "Home")
+X(K_HOME_COMING_SOON, "ホーム — 準備中", "Home — coming soon")
+X(K_HWTEST, "HWテスト", "HW Test")
+X(K_HWTEST_KEYS, "キー", "Keys")
+X(K_HWTEST_TRACKBALL, "トラックボール", "Trackball")
+X(K_HWTEST_TOUCH, "タッチ", "Touch")
+X(K_HWTEST_BEEP, "ビープ", "Beep")
+X(K_HWTEST_SD, "SD", "SD")
+X(K_HWTEST_BATTERY, "バッテリー", "Battery")
+X(K_HWTEST_HEAP, "ヒープ", "Heap")
+X(K_STATUS_WIFI, "Wi-Fi", "Wi-Fi")
+X(K_STATUS_BATTERY, "バッテリー", "Battery")
+X(K_BUSY, "処理中...", "Busy...")
+X(K_TOAST_SAVED, "保存しました", "Saved")
+X(K_SETTINGS, "設定", "Settings")
+X(K_VOLUME, "音量", "Volume")
+X(K_BRIGHTNESS, "明るさ", "Brightness")
+#include "strings_a.inc"
+#include "strings_b.inc"
+#include "strings_c.inc"
+#include "strings_w.inc"
