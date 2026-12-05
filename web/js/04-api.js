@@ -153,6 +153,14 @@
     suggestions: function (q) { return api.get('suggest', { q: q }).then(function (r) { return r.suggestions || []; }); },
     watch: function (v, list) { return api.get('watch', { v: v, list: list }); },
     comments: function (token) { return api.post('comments', { token: token }); },
+    /** Replies of a comment: `first` for the comment's repliesToken, false for the continuation of the page before. */
+    replies: function (token, first) { return api.post('replies', { token: token, first: !!first }); },
+    /** The chat tokens of a live stream: {tokens: {top, all} | null}. */
+    liveChatInfo: function (v) { return api.get('livechat/info', { v: v }); },
+    /** One poll of a live chat. */
+    liveChat: function (token) { return api.post('livechat', { token: token }); },
+    /** The Live tab of a channel: {present, page: {items, continuation}} (its continuations use endpoint 'web'). */
+    channelLive: function (id) { return api.get('channellive', { id: id }); },
     channel: function (id) { return api.get('channel', { id: id }); },
     channelTab: function (id, params) { return api.get('channeltab', { id: id, params: params }); },
     channelBasics: function (id) { return api.get('channelbasics', { id: id }); },

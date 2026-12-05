@@ -283,13 +283,23 @@
 
   var R = PT.router = {
     play: function (video, queue, playlistId) {
+      if (PT.stopShorts) PT.stopShorts();              // a Short still playing would be heard under the player
       if (PT.watch) PT.watch.start(video, queue, playlistId);
     },
     openShorts: function (videos, index) {
       minimizeWatch();
       if (PT.player) PT.player.pause();
-      Nav.selectTab(1);
-      if (PT.shortsScreen) PT.shortsScreen.open(videos, index);
+      if (Nav.selected === 1) {
+        // the Shorts tab is the one on screen: its player shows the Shorts
+        Nav.selectTab(1);
+        if (PT.shortsScreen) PT.shortsScreen.open(videos, index);
+        return;
+      }
+      // from another screen the player comes on top of it, with a back arrow; the Shorts tab is left as it is
+      var player = PT.screens.shorts({ pushed: true });
+      player.prime();                                  // inside the tap: an autoplay with sound needs the gesture
+      player.open(videos, index);
+      Nav.push(player);
     },
     openChannel: function (id, name) {
       if (!id) return;

@@ -1,5 +1,5 @@
-/* The "now playing" surface: player, details, related videos, comments, mini player (WatchViewController.swift,
-   WatchHeader.swift, Comments.swift). */
+/* The "now playing" surface: player, details, related videos, comments and their replies, the live chat, mini player
+   (WatchViewController.swift, WatchHeader.swift, Comments.swift, LiveChatPanel.swift, LiveChat.swift). */
 (function (PT) {
   'use strict';
   var h = PT.h;
@@ -13,6 +13,7 @@
     var self = this;
     this.video = null; this.info = null; this.channel = null;
     this.expanded = false; this.disliked = false; this.hasComments = false; this.previewComment = null;
+    this.commentCount = ''; this.live = null; this.previewAvatar = null;     // live: the chat session while the stream is on air
     this.onChannel = this.onOpenComments = this.onSeek = null;
 
     this.titleEl = h('div', { class: 'wh-title' });
@@ -72,13 +73,14 @@
     PT.on('downloads', function () { self.refreshActions(); });
     PT.on('theme', function () { if (self.expanded) self.renderDescription(); });
     PT.on('settings', function () { self.refreshStatic(); });
+    PT.on('liveChat', function (s) { if (s === self.live) self.renderCard(); });
   }
 
   Header.prototype = {
     refreshStatic: function () {
       this.moreEl.textContent = this.expanded ? PT.t('common.less') : PT.t('common.more');
       PT.setPill(this.shareBtn, 'share_outline', PT.t('video.share'));
-      this.cmTitle.textContent = PT.t('video.comments');
+      this.renderCard();
       this.refreshActions();
     },
 
@@ -94,9 +96,8 @@
       this.moreEl.hidden = false;
       this.applyChannel();
       this.refreshActions(null);
-      this.cmCard.hidden = true;
-      this.cmPreview.hidden = true;
-      this.cmCount.textContent = '';
+      this.live = null; this.commentCount = '';
+      this.renderCard();
       this.el.scrollTop = 0;
     },
 
@@ -110,8 +111,8 @@
         if (this.video) this.video = Object.assign({}, this.video, { channelId: i.channel.id, channelName: i.channel.name, channelAvatar: i.channel.avatar });
       }
       this.hasComments = !!i.commentsToken;
-      this.cmCount.textContent = i.commentCount || '';
-      this.cmCard.hidden = !this.hasComments;
+      this.commentCount = i.commentCount || '';
+      this.renderCard();
       this.applyChannel();
       this.refreshActions(i.likeText);
       if (this.expanded) this.renderDescription();
@@ -126,11 +127,41 @@
 
     configureComment: function (c) {
       this.previewComment = c;
-      if (c) {
-        this.lazy.set(this.cmAvatar, c.avatar);
-        this.cmText.textContent = c.text;
+      this.renderCard();
+    },
+
+    /** The card under the actions. Without a live chat: the comments (title, count, the first comment). While the stream on
+     *  screen is on air (`live`): the chat (title, the viewers as the count, the latest message or what the chat says). */
+    renderCard: function () {
+      var s = this.live;
+      if (s) {
+        var m = s.messages.length ? s.messages[s.messages.length - 1] : null;
+        this.cmTitle.textContent = PT.t('livechat.entry');
+        this.cmCount.textContent = (this.info && this.info.views) || '';
+        this.cmCard.hidden = false;
         this.cmPreview.hidden = false;
-      } else { this.cmPreview.hidden = true; this.cmText.textContent = ''; }
+        this.setPreview(m ? m.avatar : null, m ? m.author + ': ' + chatPlain(m) : (s.statusText() || ''), !!m);
+        return;
+      }
+      var c = this.previewComment;
+      this.cmTitle.textContent = PT.t('video.comments');
+      this.cmCount.textContent = this.commentCount || '';
+      this.cmCard.hidden = !this.hasComments;
+      this.cmPreview.hidden = !c;
+      this.setPreview(c ? c.avatar : null, c ? c.text : '', !!c);
+    },
+
+    /** The picture and the text of the card's preview. The picture is set once per URL: it must not blink on every poll. */
+    setPreview: function (avatar, text, withAvatar) {
+      if (avatar !== this.previewAvatar) { this.previewAvatar = avatar; this.lazy.set(this.cmAvatar, avatar); }
+      this.cmAvatar.hidden = !withAvatar;
+      this.cmText.textContent = text;
+    },
+
+    /** The live chat of the stream on screen (null once it is off air): the card then shows the chat. */
+    setLive: function (session) {
+      this.live = session || null;
+      this.renderCard();
     },
 
     applyChannel: function () {
@@ -245,6 +276,7 @@
     var self = this;
     this.firstToken = token; this.sortTokens = sortTokens || []; this.currentSort = 0;
     this.comments = []; this.continuation = null; this.loading = false; this.gen = 0;
+    this.replies = null; this.repliesHist = null;          // the replies of one comment, open over this panel
     this.title = h('span', { class: 'cp-title', text: PT.t('comments.title') });
     this.count = h('span', { class: 'cp-count', text: countText || '' });
     this.sortBtn = PT.iconButton('swap_vert', 22, 'cp-sort', 'sort');
@@ -285,6 +317,26 @@
   }
   CommentsPanel.prototype = {
     destroy: function () { if (this.io) this.io.disconnect(); this.lazy.disconnect(); this.gen++; },
+
+    /** The replies of a comment slide over this panel (the comments keep their scroll position). Back closes them first: the
+     *  browser's back button too, through the history entry that is pushed for them. */
+    openReplies: function (c) {
+      var self = this;
+      if (this.replies || !c.repliesToken) return;
+      this.replies = new RepliesView(c, function () { self.closeReplies(false); });
+      this.el.appendChild(this.replies.el);
+      this.repliesHist = PT.hist.push(function () { self.repliesHist = null; self.closeReplies(true); });
+    },
+    closeReplies: function (fromHistory) {
+      var v = this.replies;
+      if (!v) return;
+      this.replies = null;
+      v.destroy();
+      PT.remove(v.el);
+      var e = this.repliesHist;
+      this.repliesHist = null;
+      if (e && !fromHistory) PT.hist.release(e);
+    },
     updateSentinel: function () {
       PT.clear(this.sentinel);
       if (this.continuation) this.sentinel.appendChild(h('div', { class: 'spinner' }));
@@ -297,15 +349,7 @@
       var self = this, frag = document.createDocumentFragment();
       list.forEach(function (c) {
         self.comments.push(c);
-        var av = PT.mkImg('avatar');
-        self.lazy.set(av, c.avatar);
-        var head = c.author + (c.published ? ' · ' + c.published : '');
-        var body = h('div', { class: 'cm-body' });
-        body.appendChild(PT.linkify(c.text, { seek: function (s) { PT.player.seek(s); }, search: function (q) { PT.router.openSearch(q); } }));
-        frag.appendChild(h('div', { class: 'comment' }, av,
-          h('div', { class: 'cm-main' }, h('div', { class: 'cm-name' + (c.isOwner ? ' owner' : ''), text: head }), body,
-            h('div', { class: 'cm-foot' }, h('span', { class: 'cm-like', html: PT.iconSvg('thumb_up_outline', 16) }), h('span', { text: c.likes })),
-            c.replyCount > 0 ? h('div', { class: 'cm-replies', text: PT.t('comments.replies', String(c.replyCount)) }) : null)));
+        frag.appendChild(commentEl(c, 'comment', self.lazy, function (cm) { self.openReplies(cm); }));
       });
       this.list.appendChild(frag);
     },
@@ -333,6 +377,471 @@
   };
 
   // ---------------------------------------------------------------------------------------------------------------
+  // one comment: a row of the comments panel, or of the replies
+  // ---------------------------------------------------------------------------------------------------------------
+  /** kind: 'comment' (top level: it has the button to its replies when it has some), 'parent' (the comment whose replies are open,
+   *  on a tinted background) or 'reply' (indented, with a smaller picture). */
+  function commentEl(c, kind, lazy, onReplies) {
+    var av = PT.mkImg('avatar');
+    lazy.set(av, c.avatar);
+    var body = h('div', { class: 'cm-body' });
+    body.appendChild(PT.linkify(c.text, { seek: function (s) { PT.player.seek(s); }, search: function (q) { PT.router.openSearch(q); } }));
+    var main = h('div', { class: 'cm-main' },
+      h('div', { class: 'cm-name' + (c.isOwner ? ' owner' : ''), text: c.author + (c.published ? ' · ' + c.published : '') }), body,
+      h('div', { class: 'cm-foot' }, h('span', { class: 'cm-like', html: PT.iconSvg('thumb_up_outline', 16) }), h('span', { text: c.likes })));
+    if (kind === 'comment' && onReplies && c.replyCount > 0 && c.repliesToken) {
+      main.appendChild(h('button', { class: 'cm-rbtn', type: 'button', on: { click: function () { onReplies(c); } } },
+        h('span', { class: 'cm-rbtn-txt', text: PT.t('comments.replies', String(c.replyCount)) }),
+        h('span', { class: 'cm-rbtn-chev', html: PT.iconSvg('expand_more', 16) })));
+    }
+    return h('div', { class: 'comment' + (kind === 'comment' ? '' : ' ' + kind) }, av, main);
+  }
+
+  /** The replies of one comment, over the comments panel: the comment on top (on a tinted background), then its replies. Each page
+   *  is asked for when the list nears its end; a page that fails shows a row that asks again. The replies of the first page are asked
+   *  with the comment's own token, the next ones with the continuation of the page before. */
+  function RepliesView(thread, onBack) {
+    var self = this;
+    this.nextToken = thread.repliesToken || null;
+    this.first = true;
+    this.count = 0;
+    this.loading = false; this.failed = false; this.closed = false;
+    this.lazy = PT.lazyLoader(null);
+    this.backBtn = PT.iconButton('arrow_back', 22, 'rp-back', PT.t('common.back'));
+    this.backBtn.addEventListener('click', function () { if (onBack) onBack(); });
+    this.list = h('div', { class: 'rp-list' }, commentEl(thread, 'parent', this.lazy, null));
+    this.foot = h('div', { class: 'rp-foot' });
+    this.sentinel = h('div', { class: 'feed-sentinel' });
+    this.scroller = h('div', { class: 'scroll rp-scroll' }, this.list, this.foot, this.sentinel);
+    this.el = h('div', { class: 'rpanel' },
+      h('div', { class: 'rp-bar' }, this.backBtn, h('span', { class: 'rp-title', text: PT.t('comments.repliesTitle') })),
+      h('div', { class: 'rp-body' }, this.scroller));
+    if ('IntersectionObserver' in window) {
+      this.io = new IntersectionObserver(function (es) { if (es[0].isIntersecting) self.checkMore(); }, { root: this.scroller, rootMargin: '400px 0px' });
+      this.io.observe(this.sentinel);
+    } else {
+      // iOS 12.0 / 12.1 have no IntersectionObserver: watch the scroll position instead
+      this.scroller.addEventListener('scroll', PT.debounce(function () { self.checkMore(); }, 100));
+    }
+    this.fetch();
+  }
+  RepliesView.prototype = {
+    destroy: function () { this.closed = true; if (this.io) this.io.disconnect(); this.lazy.disconnect(); },
+
+    /** Near the end of the list: the next page. */
+    checkMore: function () {
+      var sc = this.scroller;
+      if (!this.nextToken || this.loading || this.failed || this.closed) return;
+      if (sc.scrollHeight - sc.scrollTop - sc.clientHeight < 400) this.fetch();
+    },
+
+    fetch: function () {
+      var self = this, token = this.nextToken, first = this.first;
+      if (this.loading || this.closed || !token) return;
+      this.loading = true; this.failed = false;
+      this.renderFoot();
+      PT.api.replies(token, first).then(function (page) {
+        if (self.closed) return;
+        var list = (page && page.comments) || [], frag = document.createDocumentFragment();
+        self.loading = false; self.first = false;
+        list.forEach(function (c) { self.count++; frag.appendChild(commentEl(c, 'reply', self.lazy, null)); });
+        self.list.appendChild(frag);
+        // a page that brings nothing and hands back the same token would be asked for again and again
+        var more = page && page.continuation;
+        self.nextToken = more && !(!list.length && more === token) ? more : null;
+        self.renderFoot();
+        self.checkMore();
+      }, function () {
+        if (self.closed) return;
+        self.loading = false; self.failed = true;
+        self.renderFoot();
+      });
+    },
+
+    /** The row after the replies: a spinner while a page comes, the retry row when one failed, "no replies" when there are none. */
+    renderFoot: function () {
+      var self = this;
+      PT.clear(this.foot);
+      if (this.failed) {
+        this.foot.appendChild(h('button', { class: 'rp-retry', type: 'button', text: PT.t('comments.loadFailed'),
+          on: { click: function () { self.fetch(); } } }));
+      } else if (this.loading || this.nextToken) this.foot.appendChild(PT.spinnerRow());
+      else if (!this.count) this.foot.appendChild(h('div', { class: 'rp-none', text: PT.t('comments.noReplies') }));
+    }
+  };
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // live chat (LiveChat.swift, LiveChatPanel.swift): the chat of the stream on screen, read while the watch page shows it.
+  // The session reads the tokens, then polls one message batch after another; the card shows the latest message, the chat panel
+  // lists the messages kept here.
+  // ---------------------------------------------------------------------------------------------------------------
+  var CHAT_KEEP = 250;             // the most messages kept (the oldest go first)
+  var CHAT_MAX_FAILURES = 3;       // failed requests in a row before the chat waits for a retry
+  var HEX_RE = /^#[0-9a-fA-F]{6}$/;
+
+  function hexColor(v) { return typeof v === 'string' && HEX_RE.test(v) ? v : null; }
+
+  /** Black or white, whichever reads better on the colour: 0.299r + 0.587g + 0.114b above 0.6 is light (as LiveChatCell does). */
+  function textOn(hex) {
+    var r = parseInt(hex.substr(1, 2), 16) / 255, g = parseInt(hex.substr(3, 2), 16) / 255, b = parseInt(hex.substr(5, 2), 16) / 255;
+    return 0.299 * r + 0.587 * g + 0.114 * b > 0.6 ? '#0f0f0f' : '#ffffff';
+  }
+
+  /** The text of a message as one line (a channel emoji by its shortcut). */
+  function chatPlain(m) {
+    var out = '';
+    if (m.runs && m.runs.length) m.runs.forEach(function (r) { out += (r.emoji !== undefined && r.emoji !== null) ? r.emoji : (r.text || ''); });
+    else out = m.text || '';
+    if (!out && m.kind === 'superSticker') out = PT.t('livechat.sticker');
+    return out;
+  }
+
+  /** The badge of the highest role: owner, then moderator, then member. Other viewers have none. */
+  function badgeOf(m) {
+    if (m.isOwner) return { text: PT.t('livechat.badge.owner'), cls: 'owner' };
+    if (m.isModerator) return { text: PT.t('livechat.badge.moderator'), cls: 'moderator' };
+    if (m.isMember) return { text: PT.t('livechat.badge.member'), cls: 'member' };
+    return null;
+  }
+
+  /** The text of a message: plain runs, and channel emoji as their picture (their shortcut when the picture fails). */
+  function messageBody(m, lazy) {
+    var box = h('div', { class: 'lc-text' });
+    var runs = m.runs && m.runs.length ? m.runs : (m.text ? [{ text: m.text }] : []);
+    runs.forEach(function (r) {
+      if (r.emoji === undefined || r.emoji === null) { if (r.text) box.appendChild(document.createTextNode(r.text)); return; }
+      if (!r.image) { box.appendChild(document.createTextNode(r.emoji)); return; }
+      var img = PT.mkImg('lc-emoji');
+      // no alt text while there is no picture: an <img> without one would show its alt text inside its box and make the line tall
+      img.addEventListener('load', function () { img.alt = r.emoji; });
+      img.addEventListener('error', function () { if (img.parentNode) img.parentNode.replaceChild(document.createTextNode(r.emoji), img); });
+      lazy.set(img, r.image);
+      box.appendChild(img);
+    });
+    if (!box.firstChild && m.kind === 'superSticker') box.appendChild(document.createTextNode(PT.t('livechat.sticker')));
+    return box;
+  }
+
+  /** The chat of one live stream. Polls are sooner while the chat panel is open, and back off after failures (see `delay`). */
+  function LiveChat(videoId) {
+    this.videoId = videoId;
+    this.mode = 'top';                // 'top' | 'all'
+    this.messages = [];
+    this.state = 'loading';           // loading | live | ended | unavailable | failed
+    this.panelOpen = false;
+    this.tokens = null;               // {top, all}
+    this.token = null;                // the token of the next poll
+    this.serverMs = null;             // the wait that the last poll asked for
+    this.failures = 0;
+    this.needsTokens = true;          // the tokens are read again before the next poll (after a failure)
+    this.started = false; this.stopped = false; this.paused = false; this.busy = false;
+    this.gen = 0;                     // answers to requests of an older generation are dropped
+    this.timer = 0;
+    this.onVis = null;
+  }
+  LiveChat.prototype = {
+    start: function () {
+      var self = this;
+      if (this.started) return;
+      this.started = true;
+      this.onVis = function () { self.visibility(); };
+      document.addEventListener('visibilitychange', this.onVis);
+      if (document.hidden) { this.paused = true; return; }
+      this.fetchTokens();
+    },
+
+    /** The chat ends: no more requests, and the answers still on their way are dropped. */
+    stop: function () {
+      this.stopped = true; this.gen++; this.busy = false;
+      clearTimeout(this.timer); this.timer = 0;
+      if (this.onVis) document.removeEventListener('visibilitychange', this.onVis);
+    },
+
+    setPanelOpen: function (on) {
+      on = !!on;
+      if (this.panelOpen === on) return;
+      this.panelOpen = on;
+      if (this.timer) this.schedule(this.delay());        // a wait on its way is measured again with the new interval
+    },
+
+    /** Top chat or Live chat: the messages are read again in the other mode. */
+    setMode: function (m) {
+      if (m === this.mode || this.state === 'unavailable' || this.stopped) return;
+      this.mode = m;
+      this.messages = [];
+      this.state = 'loading';
+      this.failures = 0;
+      this.gen++; this.busy = false;
+      clearTimeout(this.timer); this.timer = 0;
+      var t = this.tokens && this.tokens[m];
+      if (t) { this.token = t; this.needsTokens = false; this.poll(); }
+      else { this.needsTokens = true; this.fetchTokens(); }
+      this.changed();
+    },
+
+    /** Asks again after the chat failed (the row of the list, or the button of the panel). */
+    retry: function () {
+      if (this.state !== 'failed' || this.stopped) return;
+      this.failures = 0; this.state = 'loading';
+      this.gen++; this.busy = false;
+      clearTimeout(this.timer); this.timer = 0;
+      this.fetchTokens();
+      this.changed();
+    },
+
+    /** What the chat says while it has no message to show (null when it has some). */
+    statusText: function () {
+      switch (this.state) {
+        case 'loading': return PT.t('livechat.loading');
+        case 'unavailable': return PT.t('livechat.unavailable');
+        case 'failed': return PT.t('livechat.loadFailed');
+        case 'ended': return PT.t('livechat.ended');
+        default: return this.messages.length ? null : PT.t('livechat.empty');
+      }
+    },
+
+    /** The page goes to the background: no requests and no timer until it is in the foreground again (then a poll at once). */
+    visibility: function () {
+      if (this.stopped) return;
+      if (document.hidden) {
+        if (this.paused) return;
+        this.paused = true; this.gen++; this.busy = false;
+        clearTimeout(this.timer); this.timer = 0;
+        return;
+      }
+      if (!this.paused) return;
+      this.paused = false;
+      if (this.state === 'loading' || this.state === 'live') {
+        if (this.needsTokens || !this.token) this.fetchTokens(); else this.poll();
+      }
+    },
+
+    fetchTokens: function () {
+      var self = this, g = this.gen;
+      if (this.busy || this.paused || this.stopped || this.state === 'ended' || this.state === 'unavailable') return;
+      this.busy = true;
+      PT.api.liveChatInfo(this.videoId).then(function (res) { self.handleTokens(res, g, false); },
+        function () { self.handleTokens(null, g, true); });
+    },
+
+    handleTokens: function (res, g, error) {
+      if (g !== this.gen || this.stopped) return;
+      this.busy = false;
+      if (error) { this.failed(); return; }
+      var t = res && res.tokens;
+      if (!t || !t.top) { this.tokens = null; this.state = 'unavailable'; this.changed(); return; }
+      this.tokens = t; this.needsTokens = false;
+      // without a Live chat token (YouTube gave none) the chat is read in Top chat
+      if (this.mode === 'all' && !t.all) this.mode = 'top';
+      this.token = this.mode === 'all' ? t.all : t.top;
+      this.poll();
+      this.changed();
+    },
+
+    poll: function () {
+      var self = this, g = this.gen, t = this.token;
+      if (this.busy || this.paused || this.stopped || !t || (this.state !== 'loading' && this.state !== 'live')) return;
+      this.busy = true;
+      PT.api.liveChat(t).then(function (page) { self.handlePoll(page, g, false); }, function () { self.handlePoll(null, g, true); });
+    },
+
+    handlePoll: function (page, g, error) {
+      if (g !== this.gen || this.stopped) return;
+      this.busy = false;
+      if (error || !page) { this.failed(); return; }
+      this.failures = 0;
+      this.serverMs = typeof page.timeoutMs === 'number' ? page.timeoutMs : null;
+      var changedNow = false, gone = page.removedIds || [], goneAuthors = page.removedAuthorIds || [];
+      if (this.state === 'loading') { this.state = 'live'; changedNow = true; }
+      if (gone.length) { this.messages = this.messages.filter(function (m) { return gone.indexOf(m.id) < 0; }); changedNow = true; }
+      if (goneAuthors.length) { this.messages = this.messages.filter(function (m) { return goneAuthors.indexOf(m.authorId) < 0; }); changedNow = true; }
+      if (page.messages && page.messages.length) {
+        var have = {};
+        this.messages.forEach(function (m) { have[m.id] = true; });
+        page.messages.forEach(function (m) { if (!have[m.id]) { have[m.id] = true; this.messages.push(m); changedNow = true; } }, this);
+      }
+      if (this.messages.length > CHAT_KEEP) this.messages = this.messages.slice(this.messages.length - CHAT_KEEP);
+      if (!page.continuation) { this.state = 'ended'; this.changed(); return; }   // no poll after this one: the chat has ended
+      this.token = page.continuation;
+      if (changedNow) this.changed();
+      this.schedule(this.delay());
+    },
+
+    /** A request failed: the tokens are read again and the poll is tried once more, a little later. After a few failures in a row
+     *  the chat waits for a retry. */
+    failed: function () {
+      this.failures++;
+      this.needsTokens = true;
+      if (this.failures >= CHAT_MAX_FAILURES) {
+        clearTimeout(this.timer); this.timer = 0;
+        this.state = 'failed';
+        this.changed();
+        return;
+      }
+      this.schedule(2000 * this.failures);
+    },
+
+    schedule: function (ms) {
+      var self = this;
+      if (this.paused || this.stopped) return;
+      clearTimeout(this.timer);
+      this.timer = setTimeout(function () {
+        self.timer = 0;
+        if (self.needsTokens) self.fetchTokens(); else self.poll();
+      }, ms);
+    },
+
+    /** The wait before the next poll: what YouTube asks (10 s when it says nothing), kept within 1.5 s ... 10 s, then at most 3 s
+     *  while the chat panel is open and 8 s otherwise. */
+    delay: function () {
+      var server = this.serverMs == null ? 10000 : this.serverMs;
+      var base = Math.min(Math.max(server, 1500), 10000);
+      return Math.min(base, this.panelOpen ? 3000 : 8000);
+    },
+
+    changed: function () { PT.emit('liveChat', this); }
+  };
+
+  /** The chat panel over the watch page, where the comments are: Top chat or Live chat (chips), the messages as they come in. The
+   *  list follows the newest message until the viewer scrolls up; the pill brings it back. */
+  function ChatPanel(session, onClose) {
+    var self = this;
+    this.session = session;
+    this.followsLatest = true;
+    this.rows = {};                   // message id -> its row
+    this.modeKey = ''; this.stateKey = '';
+    this.lazy = PT.lazyLoader(null);
+    this.closeBtn = PT.iconButton('close', 22, 'cp-close', PT.t('common.close'));
+    this.closeBtn.addEventListener('click', function () { onClose(); });
+    this.modes = PT.chipBar(function (i) { session.setMode(i === 1 ? 'all' : 'top'); });
+    this.list = h('div', { class: 'lc-list' });
+    this.foot = h('div', { class: 'lc-foot', hidden: true });
+    this.foot.addEventListener('click', function () { if (session.state === 'failed') session.retry(); });
+    this.scroller = h('div', { class: 'scroll cp-scroll lc-scroll' }, this.list, this.foot);
+    this.jump = h('button', { class: 'lc-jump', type: 'button', hidden: true, text: PT.t('livechat.jumpToLatest') });
+    this.jump.addEventListener('click', function () { self.followsLatest = true; self.toBottom(); self.updateJump(); });
+    this.stateView = PT.stateView();
+    this.stateView.onAction = function () { session.retry(); };
+    this.body = h('div', { class: 'cp-body' }, this.scroller, this.jump, this.stateView.el);
+    this.el = h('div', { class: 'cpanel chatpanel' },
+      h('div', { class: 'cp-bar' }, h('span', { class: 'cp-title', text: PT.t('livechat.title') }), h('span', { class: 'grow' }), this.closeBtn),
+      this.modes.el, this.body);
+    this.scroller.addEventListener('scroll', function () {
+      var sc = self.scroller;
+      self.followsLatest = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 24;
+      self.updateJump();
+    });
+    this.onChange = function (s) { if (s === self.session) self.refresh(); };
+    PT.on('liveChat', this.onChange);
+    session.setPanelOpen(true);
+    this.refresh();
+  }
+  ChatPanel.prototype = {
+    /** Called once the panel is on the page (it can only be scrolled to the newest message then). */
+    onShown: function () { this.toBottom(); },
+
+    destroy: function () {
+      PT.off('liveChat', this.onChange);
+      this.lazy.disconnect();
+      this.session.setPanelOpen(false);
+    },
+
+    refresh: function () {
+      this.updateModes();
+      this.sync();
+      this.updateStateView();
+      this.updateFoot();
+      this.updateJump();
+    },
+
+    toBottom: function () { this.scroller.scrollTop = this.scroller.scrollHeight; },
+
+    /** Makes the rows match the messages: the new ones are added at the end, the removed ones go. With the viewer up the list, the
+     *  row at the top of the view keeps its place. */
+    sync: function () {
+      var self = this, s = this.session, sc = this.scroller;
+      var anchor = null, aoff = 0;
+      if (!this.followsLatest && sc.clientHeight) {
+        var top0 = sc.getBoundingClientRect().top, kids = this.list.children;
+        for (var i = 0; i < kids.length; i++) {
+          var r = kids[i].getBoundingClientRect();
+          if (r.bottom > top0) { anchor = kids[i]; aoff = r.top - top0; break; }
+        }
+      }
+      var keep = {};
+      s.messages.forEach(function (m) { keep[m.id] = true; });
+      Object.keys(this.rows).forEach(function (id) {
+        if (!keep[id]) { PT.remove(self.rows[id]); delete self.rows[id]; }
+      });
+      var frag = document.createDocumentFragment();
+      s.messages.forEach(function (m) {
+        if (self.rows[m.id]) return;
+        var row = self.rowFor(m);
+        self.rows[m.id] = row;
+        frag.appendChild(row);
+      });
+      this.list.appendChild(frag);
+      if (this.followsLatest) this.toBottom();
+      else if (anchor && anchor.parentNode === this.list) {
+        sc.scrollTop += (anchor.getBoundingClientRect().top - sc.getBoundingClientRect().top) - aoff;
+      }
+    },
+
+    rowFor: function (m) {
+      var lazy = this.lazy;
+      var av = PT.mkImg('avatar lc-avatar');
+      lazy.set(av, m.avatar);
+      var head = h('div', { class: 'lc-head' }, h('span', { class: 'lc-name', text: m.author || '' }));
+      var badge = badgeOf(m);
+      if (badge) head.appendChild(h('span', { class: 'lc-badge ' + badge.cls, text: badge.text }));
+      var main = h('div', { class: 'lc-main' }, head, messageBody(m, lazy));
+      if (m.kind !== 'superChat' && m.kind !== 'superSticker') return h('div', { class: 'lc-row' }, av, main);
+      // a Super Chat or Super Sticker: a card in the colours it was bought with, the amount on top (the header colour, or the body's)
+      var body = hexColor(m.bodyColor), head2 = hexColor(m.headerColor) || body;
+      var amount = h('div', { class: 'lc-amount', text: m.amount || '' });
+      var card = h('div', { class: 'lc-card' }, amount, h('div', { class: 'lc-card-body' }, av, main));
+      if (body) { card.style.backgroundColor = body; card.style.color = textOn(body); }
+      if (head2) { amount.style.backgroundColor = head2; amount.style.color = textOn(head2); }
+      return h('div', { class: 'lc-row paid' }, card);
+    },
+
+    updateModes: function () {
+      var s = this.session;
+      var titles = s.tokens && s.tokens.all ? [PT.t('livechat.top'), PT.t('livechat.all')] : [PT.t('livechat.top')];
+      var sel = titles.length > 1 && s.mode === 'all' ? 1 : 0;
+      var key = titles.join('|') + '#' + sel;
+      if (key === this.modeKey) return;
+      this.modeKey = key;
+      this.modes.set(titles, sel);
+    },
+
+    /** With no message to show: the loading spinner, "no messages", the end, "no chat", or the failure with its retry button. */
+    updateStateView: function () {
+      var s = this.session, v = this.stateView;
+      if (s.messages.length) { v.hide(); this.stateKey = ''; return; }
+      var key = s.state;
+      if (key === this.stateKey) return;
+      this.stateKey = key;
+      if (key === 'loading') v.loading();
+      else if (key === 'failed') v.show('cloud_off', PT.t('common.error'), null, PT.t('common.retry'));
+      else v.show('info', PT.t(key === 'live' ? 'livechat.empty' : key === 'ended' ? 'livechat.ended' : 'livechat.unavailable'));
+    },
+
+    /** The row after the messages: the end of the chat, or a read that failed (tapping it asks again). */
+    updateFoot: function () {
+      var s = this.session, f = this.foot;
+      var on = s.messages.length > 0 && (s.state === 'ended' || s.state === 'failed');
+      f.hidden = !on;
+      if (!on) return;
+      var failed = s.state === 'failed', text = failed ? PT.t('livechat.loadFailed') : PT.t('livechat.ended');
+      if (f.textContent !== text) f.textContent = text;
+      f.classList.toggle('lc-retry', failed);
+    },
+
+    updateJump: function () { this.jump.hidden = this.followsLatest || !this.session.messages.length; }
+  };
+
+  // ---------------------------------------------------------------------------------------------------------------
   // the watch surface
   // ---------------------------------------------------------------------------------------------------------------
   var W = PT.watch = {
@@ -345,6 +854,7 @@
   var embedLayer, embedBar, embedTitle, embedNote, embedOpen;
   var miniTitle, miniChannel, miniPlay, miniProgress, panel = null, panelHist = null, expandHist = null;
   var cancelAnim = null, cssFullscreen = false, nativeFullscreen = false, split = false, wideHeader = false;
+  var live = null;                // the LiveChat of the video on screen, while it is on air (see refreshLive)
 
   W.init = function (app, tabbar) {
     appEl = app; tabbarEl = tabbar;
@@ -403,6 +913,7 @@
     PT.on('playerItem', itemChanged);
     PT.on('player', miniState);
     PT.on('playerItem', syncEmbed);
+    PT.on('playerItem', refreshLive);
     PT.on('player', syncEmbed);
     PT.on('settings', syncEmbed);
     PT.on('videoFullscreen', function () {
@@ -585,7 +1096,7 @@
     var was = W.isActive;
     W.isActive = true;
     root.hidden = false;
-    hideComments(false);
+    hidePanel(false);
     PT.subtitles.clear();
     configureMini(v);
     loadContent(v, playlistId);
@@ -604,7 +1115,7 @@
   W.setMinimized = function (min, animated, fromHistory) {
     if (!W.isActive) return;
     if (min && W.fullscreenLayout()) W.exitFullscreen();
-    if (min && panel) hideComments(true);
+    if (min && panel) hidePanel(true);
     if (min && expandHist && !fromHistory) { var e = expandHist; expandHist = null; PT.hist.release(e); }
     if (!min && !expandHist) expandHist = PT.hist.push(function () { expandHist = null; W.setMinimized(true, true, true); });
     if (fromHistory) expandHist = null;
@@ -615,15 +1126,16 @@
 
   /** The browser's back button: close the comments panel first, then minimise. */
   W.backPressed = function () {
-    if (panel) { hideComments(true, true); expandHist = PT.hist.push(function () { expandHist = null; W.backPressed(); }); return; }
+    if (panel) { hidePanel(true, true); expandHist = PT.hist.push(function () { expandHist = null; W.backPressed(); }); return; }
     W.setMinimized(true, true, true);
   };
 
   W.closePlayer = function () {
+    stopLive(false);
     if (PT.player.pip.active) PT.player.pip.toggle();
     PT.player.stop();
     PT.subtitles.clear();
-    hideComments(false);
+    hidePanel(false);
     W.exitFullscreen();
     if (expandHist) { var e = expandHist; expandHist = null; PT.hist.release(e); }
     W.isActive = false;
@@ -707,6 +1219,7 @@
 
   // content -------------------------------------------------------------------------------------------------------
   function loadContent(v, playlistId) {
+    stopLive(false);
     W.video = v; W.playlistId = playlistId || null; W.info = null; W.firstComments = null;
     related.clear();
     body.scrollTop = 0; mainEl.scrollTop = 0; sideEl.scrollTop = 0;
@@ -734,6 +1247,7 @@
   function applyInfo(w) {
     W.info = w;
     header.configureInfo(w);
+    refreshLive();
     var merged = header.video;
     if (merged) {
       configureMini(merged);
@@ -764,37 +1278,84 @@
     if (P.current && W.isActive && (!W.video || P.current.id !== W.video.id)) {
       configureMini(P.current);
       loadContent(P.current, P.playlistId);
-      hideComments(false);
+      hidePanel(false);
     }
   }
 
   // comments ------------------------------------------------------------------------------------------------------
+  /** The comments of the video, or (while it is on air) its live chat: the card of the page opens whichever it shows. */
   W.openComments = function () {
+    if (live) { openChat(); return; }
     var info = W.info;
     if (!info || !info.commentsToken) return;
-    hideComments(false);
-    panel = new CommentsPanel(info.commentsToken, info.commentSortTokens, info.commentCount, W.firstComments, function () { hideComments(true); });
-    commentsHost.appendChild(panel.el);
+    presentPanel(new CommentsPanel(info.commentsToken, info.commentSortTokens, info.commentCount, W.firstComments, function () { hidePanel(true); }));
+  };
+
+  function openChat() {
+    if (!live) return;
+    presentPanel(new ChatPanel(live, function () { hidePanel(true); }));
+  }
+
+  /** Shows a panel (the comments or the chat) over the watch page, sliding up from the bottom. Back closes it. */
+  function presentPanel(p) {
+    hidePanel(false);
+    panel = p;
+    commentsHost.appendChild(p.el);
     commentsHost.hidden = false;
     commentsHost.style.transition = 'none';
     commentsHost.style.transform = 'translate3d(0,100%,0)';
     void commentsHost.offsetHeight;
     commentsHost.style.transition = 'transform .25s cubic-bezier(.2,.8,.2,1)';
     commentsHost.style.transform = 'translate3d(0,0,0)';
-    panelHist = PT.hist.push(function () { panelHist = null; hideComments(true, true); });
-  };
+    if (p.onShown) p.onShown();
+    panelHist = PT.hist.push(function () { panelHist = null; hidePanel(true, true); });
+  }
 
-  function hideComments(animated, fromHistory) {
+  /** Takes the panel away (the comments or the chat), animated when asked. `fromHistory`: the browser's back button did it already. */
+  function hidePanel(animated, fromHistory) {
     if (!panel) return;
     var p = panel; panel = null;
+    if (p.closeReplies) p.closeReplies(!!fromHistory);     // the replies are the newer history entry: they go first
     if (panelHist && !fromHistory) { var e = panelHist; panelHist = null; PT.hist.release(e); }
     if (fromHistory) panelHist = null;
-    var finish = function () { p.destroy(); PT.remove(p.el); commentsHost.hidden = true; commentsHost.style.transform = ''; commentsHost.style.transition = ''; };
+    var finish = function () {
+      p.destroy(); PT.remove(p.el);
+      if (!panel) { commentsHost.hidden = true; commentsHost.style.transform = ''; commentsHost.style.transition = ''; }
+    };
     if (animated) {
       commentsHost.style.transition = 'transform .22s ease-in';
       commentsHost.style.transform = 'translate3d(0,100%,0)';
       setTimeout(finish, 230);
     } else finish();
+  }
+
+  // live chat -----------------------------------------------------------------------------------------------------
+  /** Is the video on screen on air?  The player's answer for it decides (its isLiveNow); until the player has one, the watch page's
+   *  text-based answer (isLive) stands. */
+  function onAirNow() {
+    var v = W.video, w = W.info, P = PT.player;
+    if (!v || !w || !P.current || P.current.id !== v.id) return false;
+    var pi = P.info;
+    if (pi && pi.videoId === v.id && typeof pi.isLiveNow === 'boolean') return pi.isLiveNow;
+    return !!w.isLive;
+  }
+
+  /** The chat runs exactly while the video on screen is on air (also while the page is minimised); it stops with the player, with
+   *  another video, and when the stream goes off air (its chat panel closes with it). */
+  function refreshLive() {
+    var id = W.isActive && onAirNow() ? W.video.id : null;
+    if (live ? live.videoId === id : !id) return;
+    stopLive(true);
+    if (id) { live = new LiveChat(id); header.setLive(live); live.start(); }
+  }
+
+  function stopLive(animated) {
+    if (!live) return;
+    var s = live;
+    live = null;
+    s.stop();
+    header.setLive(null);
+    if (panel && panel.session === s) hidePanel(!!animated);
   }
 
   // player menus --------------------------------------------------------------------------------------------------

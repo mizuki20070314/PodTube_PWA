@@ -74,6 +74,18 @@
   "名前",
   "Name"
  ],
+ "common.back": [
+  "戻る",
+  "Back"
+ ],
+ "common.search": [
+  "検索",
+  "Search"
+ ],
+ "common.options": [
+  "その他の操作",
+  "More options"
+ ],
  "chip.all": [
   "すべて",
   "All"
@@ -585,6 +597,74 @@
  "comments.replies": [
   "%@ 件の返信",
   "%@ replies"
+ ],
+ "comments.repliesTitle": [
+  "返信",
+  "Replies"
+ ],
+ "comments.noReplies": [
+  "返信はありません",
+  "No replies"
+ ],
+ "comments.loadFailed": [
+  "読み込めませんでした。タップして再試行",
+  "Couldn't load. Tap to retry"
+ ],
+ "livechat.entry": [
+  "ライブチャット",
+  "Live chat"
+ ],
+ "livechat.title": [
+  "チャット",
+  "Chat"
+ ],
+ "livechat.top": [
+  "トップチャット",
+  "Top chat"
+ ],
+ "livechat.all": [
+  "ライブチャット",
+  "Live chat"
+ ],
+ "livechat.unavailable": [
+  "チャットは利用できません",
+  "Chat is not available"
+ ],
+ "livechat.loading": [
+  "読み込み中…",
+  "Loading…"
+ ],
+ "livechat.loadFailed": [
+  "チャットを読み込めませんでした。タップして再試行",
+  "Couldn't load the chat. Tap to retry"
+ ],
+ "livechat.ended": [
+  "チャットは終了しました",
+  "The chat has ended"
+ ],
+ "livechat.empty": [
+  "まだメッセージはありません",
+  "No messages yet"
+ ],
+ "livechat.jumpToLatest": [
+  "↓ 最新のメッセージ",
+  "↓ Latest messages"
+ ],
+ "livechat.sticker": [
+  "スーパーステッカー",
+  "Super Sticker"
+ ],
+ "livechat.badge.owner": [
+  "配信者",
+  "Owner"
+ ],
+ "livechat.badge.moderator": [
+  "モデレーター",
+  "Moderator"
+ ],
+ "livechat.badge.member": [
+  "メンバー",
+  "Member"
  ],
  "link.failed": [
   "リンクを開けませんでした",

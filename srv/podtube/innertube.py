@@ -34,6 +34,12 @@ _BASE = {
         name="IOS", version="21.26.4", num=5,
         ua="com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
         extra={"deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"}),
+    # the site's own player page: only live chat uses it (the watch page of a live stream carries the chat, and the chat
+    # polls are answered for this client). Its version is the one config/clients.json gives.
+    "web": dict(
+        name="WEB", version="2.20251201.01.00", num=1,
+        ua="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+        extra={}),
 }
 
 _overrides = None

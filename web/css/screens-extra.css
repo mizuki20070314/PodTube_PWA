@@ -1,0 +1,43 @@
+/* Channel Live tab and the Shorts player (v0.7.0 layout).  Loaded after app.css: a rule here wins over the older Shorts rules there. */
+
+/* ---- Shorts player: no title; the top bar is white over the video; the player stays dark in both themes ---- */
+.shorts-back { position: absolute; left: 4px; top: 4px; color: #fff; }
+.shorts-search { right: 52px; }
+.shorts-more { position: absolute; right: 8px; top: 4px; color: #fff; }
+.screen-inner.shorts .ibtn:active { background: rgba(255, 255, 255, .2); }
+.screen-inner.shorts .state.dark { color: #fff; }
+.screen-inner.shorts .state-title { color: #fff; }
+.screen-inner.shorts .state-ico, .screen-inner.shorts .state-detail { color: rgba(255, 255, 255, .7); }
+.screen-inner.shorts .state .btn-pill.primary { background: #fff; color: #000; }
+
+/* a picture that is not 9:16 keeps its whole frame, on black */
+.short-card.letterbox .short-video, .short-card.letterbox .short-poster { object-fit: contain; }
+
+/* the two shades: the top one under the buttons, the bottom one under the text and the column */
+.sh-shade { position: absolute; left: 0; right: 0; top: 0; height: 120px; background: linear-gradient(rgba(0, 0, 0, .35), rgba(0, 0, 0, 0)); pointer-events: none; }
+.sh-grad { height: 260px; background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, .6)); }
+
+/* the right-hand column: the channel's picture at the foot; share, comments, dislike and like above it */
+.sh-rail { position: absolute; right: 8px; bottom: calc(var(--mini-inset) + 18px); z-index: 2; width: 64px; display: flex; flex-direction: column; align-items: center; }
+.sh-act { width: 64px; height: 68px; display: flex; flex-direction: column; align-items: center; }
+.sh-act + .sh-act { margin-top: 14px; }
+.sh-disc { width: 48px; height: 48px; flex: none; background: rgba(0, 0, 0, .4); color: #fff; }
+.sh-disc:active { background: rgba(0, 0, 0, .6); }
+.sh-disc.on { color: #a6d9ff; }
+.sh-cap { width: 64px; height: 16px; margin-top: 4px; font-size: 12px; font-weight: 500; line-height: 16px; color: #fff; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+.sh-chbtn { width: 40px; height: 40px; margin-top: 16px; padding: 0; flex: none; box-sizing: border-box; border: 2px solid #fff; border-radius: 8px; background: rgba(0, 0, 0, .4); overflow: hidden; }
+.sh-chimg { display: block; width: 100%; height: 100%; border-radius: 6px; object-fit: cover; opacity: 0; transition: opacity .18s; }
+.sh-chimg.loaded { opacity: 1; }
+
+/* bottom left: the channel's row (picture, name, subscribe pill), then the title */
+.sh-bottom { z-index: 2; left: 12px; right: 84px; bottom: calc(var(--mini-inset) + 18px); }
+.sh-chrow { display: flex; align-items: center; min-width: 0; margin-bottom: 10px; }
+.sh-avatar { flex: none; width: 32px; height: 32px; margin-right: 8px; }
+.sh-channel { flex: 0 1 auto; min-width: 0; margin-right: 10px; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+.sh-sub { flex: none; height: 28px; padding: 0 12px; border: 0; border-radius: 14px; background: #fff; color: #000; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.sh-sub.on { background: rgba(0, 0, 0, .4); color: #fff; }
+.sh-sub:active { opacity: .8; }
+.sh-title { text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+
+/* the thin progress line at the very foot: a track, and the red part that has played */
+.sh-track { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(255, 255, 255, .3); pointer-events: none; }

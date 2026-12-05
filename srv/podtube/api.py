@@ -227,6 +227,25 @@ def r_comments(req, it):
     return yt.comments(it, token)
 
 
+def r_replies(req, it):
+    b = req.body
+    token = b.get("token")
+    if not isinstance(token, str) or not token:
+        raise Err("bad", "missing token")
+    return yt.replies(it, token, bool(b.get("first")))
+
+
+def r_livechat_info(req, it):
+    return {"tokens": yt.live_chat_info(it, need_video(req.query))}
+
+
+def r_livechat(req, it):
+    token = req.body.get("token")
+    if not isinstance(token, str) or not token or len(token) > 4096:
+        raise Err("bad", "missing token")
+    return yt.live_chat(it, token)
+
+
 def r_channel(req, it):
     return yt.channel(it, need_channel(need(req.query, "id")))
 
@@ -237,6 +256,10 @@ def r_channeltab(req, it):
 
 def r_channelbasics(req, it):
     return yt.channel_basics(it, need_channel(need(req.query, "id")))
+
+
+def r_channellive(req, it):
+    return yt.channel_live(it, need_channel(need(req.query, "id")))
 
 
 def r_resolve(req, it):
@@ -307,7 +330,8 @@ def r_play(req, it):
     best_audio = max([f["contentLength"] for f in info["audioFormats"]] or [0])
     return {
         "videoId": vid, "title": info["title"], "author": info["author"], "channelId": info["channelId"],
-        "thumbnail": info["thumbnail"], "duration": info["duration"], "isLive": info["isLive"], "sid": sid,
+        "thumbnail": info["thumbnail"], "duration": info["duration"], "isLive": info["isLive"],
+        "isLiveNow": info["isLiveNow"], "sid": sid,
         "hls": bool(info["hlsURL"]), "progressive": bool(info["progressiveURL"]),
         "captions": [{"i": i, "languageCode": c["languageCode"], "name": c["name"], "isAuto": c["isAuto"]}
                      for i, c in enumerate(info["captions"])],
@@ -512,14 +536,16 @@ def c_track_end(req, it):
 
 GET_ROUTES = {
     "init": r_init, "suggest": r_suggest, "watch": r_watch, "owner": r_owner, "channel": r_channel,
-    "channeltab": r_channeltab, "channelbasics": r_channelbasics, "resolve": r_resolve, "playlist": r_playlist,
+    "channeltab": r_channeltab, "channelbasics": r_channelbasics, "channellive": r_channellive,
+    "resolve": r_resolve, "playlist": r_playlist,
     "play": r_play, "captions": r_captions, "search": r_search, "reel/seq": r_reel_seq, "reel/item": r_reel_item,
-    "diag": r_diag,
+    "livechat/info": r_livechat_info, "diag": r_diag,
     "acct/playlist": c_playlist, "acct/subscribed": c_subscribed, "acct/profile": c_profile,
     "acct/watchstate": c_watchstate, "acct/subscriptions": c_subscriptions, "acct/channels": c_channels,
 }
 POST_ROUTES = {
-    "home": r_home, "continuation": r_continuation, "comments": r_comments, "subsfeed": r_subsfeed,
+    "home": r_home, "continuation": r_continuation, "comments": r_comments, "replies": r_replies,
+    "livechat": r_livechat, "subsfeed": r_subsfeed,
     "auth/device": a_device, "auth/poll": a_poll, "auth/refresh": a_refresh, "auth/revoke": a_revoke,
     "acct/browse": c_browse, "acct/like": c_like, "acct/subscribe": c_subscribe, "acct/editplaylist": c_editplaylist,
     "acct/track/start": c_track_start, "acct/track/end": c_track_end,

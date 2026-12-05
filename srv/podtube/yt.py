@@ -73,7 +73,10 @@ def search(it, query, params=None):
 
 
 def continuation(it, token, endpoint):
-    """Next page of any list. `endpoint` is the endpoint that produced the token ("browse", "search", "next")."""
+    """Next page of any list. `endpoint` is the endpoint that produced the token ("browse", "search", "next", or "web":
+    a browse of the WEB client, which the Live tab of a channel pages with)."""
+    if endpoint == "web":
+        return parsers.feed(it.post("browse", {"continuation": token}, profile("web")))
     if endpoint not in ("browse", "search", "next"):
         endpoint = "browse"
     return parsers.feed(it.post(endpoint, {"continuation": token}))
@@ -112,6 +115,17 @@ def comments(it, token):
     return parsers.comments(it.post("next", {"continuation": token}))
 
 
+def replies(it, token, first):
+    """One page of the replies of a comment. The first page is asked for with the comment's `repliesToken` (the params of its
+    replies panel), through the Android VR client: the visionOS client answers the panel with the comment alone. Each later
+    page is asked for with the token of the page before."""
+    if first:
+        js = it.post("browse", {"browseId": "FEcomment_watch_replies_panel", "params": token}, profile("android_vr"))
+    else:
+        js = it.post("browse", {"continuation": token})
+    return parsers.replies(js)
+
+
 def channel(it, cid):
     return parsers.channel_info(it.post("browse", {"browseId": cid}), cid)
 
@@ -124,6 +138,22 @@ def channel_tab(it, cid, params):
         if about:
             page["items"] = [{"type": "text", "text": about}]
     return page
+
+
+def channel_live(it, cid):
+    """The Live tab of a channel (WEB client): whether the channel has one, and its first page."""
+    return parsers.live_tab(it.post("browse", {"browseId": cid, "params": parsers.LIVE_PARAMS}, profile("web")))
+
+
+def live_chat_info(it, video_id):
+    """The chat tokens of a live stream ({"top", "all"}), or None when it has no live chat (WEB client `next`)."""
+    return parsers.live_chat_tokens(it.post("next", {"videoId": video_id}, profile("web")))
+
+
+def live_chat(it, token):
+    """One poll of a live chat: `token` is one of the tokens of live_chat_info, or the continuation of the poll before
+    (WEB client `live_chat/get_live_chat`)."""
+    return parsers.live_chat(it.post("live_chat/get_live_chat", {"continuation": token}, profile("web")))
 
 
 def resolve_channel(it, url):

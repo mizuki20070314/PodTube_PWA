@@ -155,8 +155,12 @@ def lockup(r):
             style = badge["badgeStyle"].str
             if "LIVE" in style:
                 v["isLive"] = True
-            elif ":" in text and not v["duration"]:
-                v["duration"] = text
+            elif ":" in text:
+                if not v["duration"]:
+                    v["duration"] = text
+            elif text:
+                # "配信予定" / "Upcoming": the one label of a scheduled stream, in place of a duration
+                v["isUpcoming"] = True
     avatar_node = meta["image"]["decoratedAvatarViewModel"]
     v["channelAvatar"] = thumb(avatar_node["avatar"]["avatarViewModel"]["image"], 48)
     v["channelId"] = avatar_node["rendererContext"]["commandContext"]["onTap"]["innertubeCommand"]["browseEndpoint"]["browseId"].str
@@ -166,8 +170,18 @@ def lockup(r):
         v["views"] = rows[1]["metadataParts"][0]["text"]["content"].str
         v["published"] = rows[1]["metadataParts"][1]["text"]["content"].str
     elif rows:
-        v["views"] = rows[0]["metadataParts"][0]["text"]["content"].str
-        v["published"] = rows[0]["metadataParts"][1]["text"]["content"].str
+        # one row holds the views and the date; a live stream has its viewers in it, and a scheduled one its waiting
+        # count (optional) and its schedule, so for a scheduled stream a single part is the schedule
+        first = rows[0]["metadataParts"][0]["text"]["content"].str
+        second = rows[0]["metadataParts"][1]["text"]["content"].str
+        if v["isUpcoming"]:
+            v["views"] = first if second else ""
+            v["published"] = second or first
+        else:
+            v["views"] = first
+            v["published"] = second
+    if v["isLive"] or v["isUpcoming"]:
+        v["duration"] = ""
     return item_video(v)
 
 
@@ -583,12 +597,15 @@ def watch(root, video_id):
     info = {"videoId": video_id, "title": "", "views": "", "viewsShort": "", "date": "", "description": "",
             "likeText": "", "likeCount": None, "channel": None, "related": {"items": [], "sections": [], "continuation": None},
             "commentsToken": None, "commentCount": "", "commentSortTokens": [], "autoplay": None,
-            "queue": [], "queueTitle": "", "queueIndex": 0}
+            "queue": [], "queueTitle": "", "queueIndex": 0, "isLive": False}
     m = root.find_first("videoMetadataRenderer")
     if m is not None:
         info["title"] = m["title"].text_value
         info["views"] = m["viewCountText"].text_value
         info["viewsShort"] = m["shortViewCountText"].text_value
+        # fallback only (the player's flag is the one to trust): a stream on air shows its viewers ("N人が視聴中" /
+        # "N watching") where a replay shows its views, and these words change with the language
+        info["isLive"] = "視聴中" in info["views"] or "watching" in info["views"]
         info["date"] = m["dateText"].text_value
         info["description"] = m["description"].text_value
         like = m["likeButton"]["likeButtonRenderer"]
@@ -664,6 +681,8 @@ def comment(cr):
         "isOwner": cr["authorIsChannelOwner"].bool or False,
         "isPinned": cr["pinnedCommentBadge"].exists,
         "replyCount": cr["replyCount"].int or 0,
+        "repliesToken": None,       # set by comments(): the replies panel that the thread's button opens
+        "isReply": False,           # True for the replies of a comment (replies())
     }
 
 
@@ -675,6 +694,7 @@ def comments(root):
         if c is None:
             continue
         c["replyCount"] = max(c["replyCount"], cr["replyCount"].int or 0)
+        c["repliesToken"] = replies_token(t)
         page["comments"].append(c)
     tokens = []
     for n in root.find_all("nextContinuationData"):
@@ -689,6 +709,35 @@ def comments(root):
             tok = item["continuation"]["reloadContinuationData"]["continuation"].str
             if tok:
                 page["sortTokens"].append({"title": item["title"].text_value, "token": tok})
+    return page
+
+
+def replies_token(thread):
+    """The `params` of the replies panel that a thread's button opens (they ask for its first replies); None when the
+    thread has no replies."""
+    panel = thread["replies"]["commentRepliesRenderer"]["detailViewButton"]["buttonRenderer"]["navigationEndpoint"]
+    return panel["showCommentRepliesEngagementPanelCommand"]["params"].str or None
+
+
+def replies(root):
+    """A page of replies. The first page is the replies panel: its `commentRepliesRenderer` holds the first replies. The
+    later pages are `commentRepliesContinuation`. Both give the next token as `nextContinuationData`."""
+    page = {"comments": [], "continuation": None}
+    boxes = root.find_all("commentRepliesRenderer")
+    later = root["continuationContents"]["commentRepliesContinuation"]
+    if later.exists:
+        boxes.append(later)
+    for box in boxes:
+        for item in box["contents"].array:
+            c = comment(item["commentRenderer"])
+            if c is None:
+                continue
+            c["isReply"] = True
+            page["comments"].append(c)
+        for n in box["continuations"].array:
+            t = n["nextContinuationData"]["continuation"].str
+            if t:
+                page["continuation"] = t
     return page
 
 
@@ -741,6 +790,32 @@ def playlist_info(root, pid):
     return info
 
 
+# The Live tab ("streams") of a channel. Only the WEB client has it: the visionOS client answers these params with Home.
+LIVE_PARAMS = "EgdzdHJlYW1z8gYECgJ6AA=="
+
+
+def is_live_params(params):
+    """Whether `params` (percent-encoded or not) are those of the Live tab."""
+    return urllib.parse.unquote(params) == LIVE_PARAMS
+
+
+def live_tab(root):
+    """The Live tab of a channel, from a WEB browse with LIVE_PARAMS. The WEB client lists every tab of the channel in each
+    browse response, so `present` says whether the channel has the tab. `page` is its first page: the grid of the selected
+    tab only, so that the chips and menus above it give no paging token."""
+    out = {"present": False, "page": {"items": [], "sections": [], "continuation": None}}
+    for key in ("twoColumnBrowseResultsRenderer", "singleColumnBrowseResultsRenderer"):
+        for t in root["contents"][key]["tabs"].array:
+            tr = t["tabRenderer"]
+            if not tr.exists or not is_live_params(tr["endpoint"]["browseEndpoint"]["params"].str):
+                continue
+            out["present"] = True
+            if tr["selected"].bool is True:
+                grid = tr["content"]["richGridRenderer"]["contents"]
+                out["page"] = feed(grid if grid.exists else tr["content"])
+    return out
+
+
 def video_owner(root):
     """The channel that owns a video, from the `next` response (id, name, icon, handle) - nothing else is read."""
     owner = root.find_first("videoOwnerRenderer")
@@ -759,13 +834,211 @@ def video_owner(root):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# live chat (WEB client; Core/LiveChat.swift). Only live streams; replays (archived chats) are not supported.
+# ---------------------------------------------------------------------------------------------------------------------
+
+# Field 16 of the chat token in the Top chat mode: field 1 = 4, then fields 3 to 7 as YouTube sends them.
+_TOP_MODE_BODY = bytes([0x08, 0x04, 0x18, 0x02, 0x20, 0x00, 0x28, 0x00, 0x30, 0x00, 0x38, 0x00])
+
+
+def live_chat_all_token(top):
+    """The "Live chat" token (every message) made from the "Top chat" one. The tokens are protobuf messages, base64
+    encoded and percent encoded: the chat mode is field 1 (4 is Top chat, 1 is Live chat). The short tokens of the menu
+    are refused by the poll, so the mode is changed in the token of the watch page. None when there is no Top chat mode
+    to change."""
+    text = urllib.parse.unquote(top).replace("-", "+").replace("_", "/").rstrip("=")
+    text += "=" * ((4 - len(text) % 4) % 4)
+    try:
+        data = bytearray(base64.b64decode(text, validate=True))
+    except (ValueError, TypeError):
+        return None
+    at = data.find(_TOP_MODE_BODY)
+    if at < 0:
+        return None
+    data[at + 1] = 0x01
+    # Encoded in the alphabet of the token it came from (base64url: "-" and "_", as the watch page sends it), with only the
+    # padding percent encoded. The poll refuses standard base64 ("+" and "/"): HTTP 400 on a live stream whose token has them.
+    return base64.urlsafe_b64encode(bytes(data)).decode("ascii").replace("=", "%3D")
+
+
+def live_chat_tokens(root):
+    """The chat of a live stream, from the WEB watch page: {"top", "all"} ("all" is None when it cannot be made). None when
+    the video has no live chat: chat turned off, not live, or a replay."""
+    renderer = root["contents"]["twoColumnWatchNextResults"]["conversationBar"]["liveChatRenderer"]
+    if not renderer.exists or renderer["isReplay"].bool is True:
+        return None
+    top = renderer["continuations"][0]["reloadContinuationData"]["continuation"].str
+    if not top:
+        return None
+    return {"top": top, "all": live_chat_all_token(top)}
+
+
+def live_chat(root):
+    """One poll of a live chat (`live_chat/get_live_chat`): the messages it brings, what it takes away, and the poll after."""
+    page = {"messages": [], "removedIds": [], "removedAuthorIds": [], "continuation": None, "timeoutMs": None, "filter": ""}
+    chat = root["continuationContents"]["liveChatContinuation"]
+    page["filter"] = chat["liveChatCurrentFilter"].str
+    for action in chat["actions"].array:
+        add = action["addChatItemAction"]["item"]
+        if add.exists:
+            _add_chat_message(page, add)
+        if action["replaceChatItemAction"].exists:
+            r = action["replaceChatItemAction"]
+            target = r["targetItemId"].str
+            if target:
+                page["removedIds"].append(target)
+            _add_chat_message(page, r["replacementItem"])
+        for key in ("removeChatItemAction", "markChatItemAsDeletedAction"):
+            target = action[key]["targetItemId"].str
+            if target:
+                page["removedIds"].append(target)
+        author = action["markChatItemsByAuthorAsDeletedAction"]["externalChannelId"].str
+        if author:
+            page["removedAuthorIds"].append(author)
+    # the poll after this one: any of the three kinds, each with its token and (usually) the wait
+    conts = chat["continuations"].array
+    if conts:
+        for kind in ("invalidationContinuationData", "timedContinuationData", "reloadContinuationData"):
+            data = conts[0][kind]
+            if not data.exists:
+                continue
+            token = data["continuation"].str
+            if token:
+                page["continuation"] = token
+                page["timeoutMs"] = data["timeoutMs"].int
+                break
+    return page
+
+
+def _add_chat_message(page, item):
+    m = chat_item(item)
+    if m is not None:
+        m["text"] = "".join(r["text"] if "text" in r else r["emoji"] for r in m["runs"])
+        page["messages"].append(m)
+
+
+def chat_item(item):
+    """One item of `addChatItemAction`. Other kinds (tickers, polls, banners, notices to the viewer) give None."""
+    if item["liveChatTextMessageRenderer"].exists:
+        return chat_message(item["liveChatTextMessageRenderer"], "text")
+    if item["liveChatPaidMessageRenderer"].exists:
+        r = item["liveChatPaidMessageRenderer"]
+        m = chat_message(r, "superChat")
+        if m is not None:
+            m["headerColor"] = argb_css(r["headerBackgroundColor"])
+            m["bodyColor"] = argb_css(r["bodyBackgroundColor"])
+        return m
+    if item["liveChatPaidStickerRenderer"].exists:
+        r = item["liveChatPaidStickerRenderer"]
+        m = chat_message(r, "superSticker")
+        if m is not None:
+            m["bodyColor"] = argb_css(r["backgroundColor"])
+        return m
+    if item["liveChatMembershipItemRenderer"].exists:
+        r = item["liveChatMembershipItemRenderer"]
+        m = chat_message(r, "membership")
+        if m is not None and not m["runs"]:
+            head = [t for t in (r["headerPrimaryText"].text_value, r["headerSubtext"].text_value) if t]
+            if head:
+                m["runs"] = [{"text": " ".join(head)}]
+        return m
+    if item["giftMessageViewModel"].exists:
+        # gifts of memberships come as a view model: its text and its author's name are plain strings
+        g = item["giftMessageViewModel"]
+        gid = g["id"].str
+        if not gid:
+            return None
+        m = new_chat_message(gid, "gift")
+        m["author"] = g["authorName"]["content"].str.strip()
+        m["avatar"] = thumb(g["authorAvatar"]["avatarViewModel"]["image"], 48)
+        text = g["text"]["content"].str
+        if text:
+            m["runs"] = [{"text": text}]
+        return m
+    return None
+
+
+def new_chat_message(mid, kind):
+    return {"id": mid, "kind": kind, "author": "", "authorId": "", "avatar": "", "runs": [], "text": "", "timestampUsec": 0,
+            "isOwner": False, "isModerator": False, "isMember": False, "isVerified": False, "amount": "",
+            "headerColor": None, "bodyColor": None}
+
+
+def chat_message(r, kind):
+    """The fields that every kind of chat item shares (Super Chat and Super Sticker add their amount; the callers add the
+    colours)."""
+    mid = r["id"].str
+    if not mid:
+        return None
+    m = new_chat_message(mid, kind)
+    m["author"] = r["authorName"].text_value
+    m["authorId"] = r["authorExternalChannelId"].str
+    m["avatar"] = thumb(r["authorPhoto"], 48)
+    m["runs"] = chat_runs(r["message"])
+    try:
+        m["timestampUsec"] = int(r["timestampUsec"].str)     # microseconds since 1970, as YouTube sends it
+    except ValueError:
+        m["timestampUsec"] = 0
+    for badge in r["authorBadges"].array:
+        b = badge["liveChatAuthorBadgeRenderer"]
+        if not b.exists:
+            continue
+        icon = b["icon"]["iconType"].str
+        if icon == "OWNER":
+            m["isOwner"] = True
+        elif icon == "MODERATOR":
+            m["isModerator"] = True
+        elif icon == "VERIFIED":
+            m["isVerified"] = True
+        # a membership badge is the channel's own image
+        if b["customThumbnail"].exists:
+            m["isMember"] = True
+    if kind in ("superChat", "superSticker"):
+        m["amount"] = r["purchaseAmountText"].text_value
+    return m
+
+
+def chat_runs(message):
+    """The text of a message as runs: plain text, and emoji. A channel emoji is written by its first shortcut (with the URL
+    of its image when YouTube gives one); a standard emoji by its character."""
+    out = []
+    for run in message["runs"].array:
+        emoji = run["emoji"]
+        if not emoji.exists:
+            t = run["text"].str
+            if t:
+                out.append({"text": t})
+            continue
+        if emoji["isCustomEmoji"].bool is True:
+            shortcut = emoji["shortcuts"][0].str or emoji["image"]["accessibility"]["accessibilityData"]["label"].str
+            url = thumb(emoji["image"], 48)
+            out.append({"emoji": shortcut, "image": url or None})
+        else:
+            character = emoji["emojiId"].str
+            if character:
+                out.append({"emoji": character, "image": None})
+    if not out and message["simpleText"].exists:
+        out.append({"text": message["simpleText"].str})
+    return out
+
+
+def argb_css(node):
+    """An ARGB colour as YouTube gives it (an integer, negative when the alpha bit is set) -> "#rrggbb"; None when absent."""
+    v = node.int
+    if v is None:
+        return None
+    v &= 0xFFFFFFFF
+    return "#%02x%02x%02x" % ((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # player
 # ---------------------------------------------------------------------------------------------------------------------
 
 def playback(root, video_id):
     """Raises InnerTubeError("botcheck" | "unplayable"). The URLs in the result are for the server only."""
     info = {"videoId": video_id, "title": "", "author": "", "channelId": "", "thumbnail": "", "duration": 0.0,
-            "isLive": False, "hlsURL": None, "progressiveURL": None, "videoURL": None, "audioURL": None,
+            "isLive": False, "isLiveNow": False, "hlsURL": None, "progressiveURL": None, "videoURL": None, "audioURL": None,
             "captions": [], "videoFormats": [], "audioFormats": [], "audioTracks": [], "maxHeight": 0,
             "storyboardSpec": ""}
     vd = root["videoDetails"]
@@ -777,6 +1050,7 @@ def playback(root, video_id):
     except ValueError:
         info["duration"] = 0.0
     info["isLive"] = bool(vd["isLive"].bool) or (bool(vd["isLiveContent"].bool) and info["duration"] == 0)
+    info["isLiveNow"] = bool(vd["isLive"].bool)      # the player's flag alone: on air now (isLive also takes a scheduled one)
     info["thumbnail"] = thumb(vd["thumbnail"], 480)
 
     ps = root["playabilityStatus"]

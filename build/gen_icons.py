@@ -1,9 +1,11 @@
 """Generates web/js/01-icons.js from the Material icon path data of the original app (Apache License 2.0)."""
 import json
+import os
 import re
 
-SRC = r"C:/Users/Mizuki/podtube-pwa/src-orig/repo/PodTube/Sources/App/IconData.swift"
-OUT = r"C:/Users/Mizuki/podtube-pwa/pwa/web/js/01-icons.js"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.path.join(os.path.dirname(ROOT), "src-orig", "repo", "PodTube", "Sources", "App", "IconData.swift")
+OUT = os.path.join(ROOT, "web", "js", "01-icons.js")
 
 paths = {}
 for line in open(SRC, encoding="utf-8"):

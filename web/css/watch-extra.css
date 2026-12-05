@@ -1,0 +1,55 @@
+/* Comment replies and the live chat (watch page). */
+
+/* ---- replies: over the comments panel (Comments.swift, RepliesViewController) --------------------------------------- */
+@keyframes pt-fade-in { from { opacity: 0; } to { opacity: 1; } }
+.rpanel { position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-direction: column;
+  background: var(--bg); animation: pt-fade-in .2s ease-out; }
+.rp-bar { display: flex; align-items: center; gap: 8px; flex: none; height: 52px; padding: 0 8px 0 4px; border-bottom: .5px solid var(--divider); }
+.rp-title { font-size: 16px; font-weight: 700; }
+.rp-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.rp-scroll { flex: 1; min-height: 0; }
+.rp-list .comment.parent { background: var(--surface); }
+.rp-list .comment.parent .avatar { background: var(--surface-high); }
+.comment.reply { padding-left: 40px; }
+.comment.reply .avatar { width: 28px; height: 28px; }
+.rp-foot { padding: 4px 0 8px; }
+.rp-foot .loadrow { min-height: 48px; }
+.rp-none { padding: 16px; font-size: 13px; color: var(--secondary); text-align: center; }
+.rp-retry { display: block; width: 100%; padding: 16px; font-size: 13px; line-height: 1.4; color: var(--secondary); text-align: center; }
+
+/* the "N replies" button of a comment: link-coloured, with a chevron (the touch area reaches a little left of the text) */
+.cm-rbtn { display: inline-flex; align-items: center; gap: 2px; height: 28px; margin: 4px 0 0 -6px; padding: 0 6px;
+  font-size: 13px; font-weight: 500; color: var(--link); }
+.cm-rbtn:active { opacity: .6; }
+.cm-rbtn-chev { display: inline-flex; }
+
+/* ---- live chat panel (LiveChatPanel.swift): the comments panel's place, Top chat / Live chat chips --------------------- */
+.chatpanel .chips { border-bottom: .5px solid var(--divider); }
+.cp-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.cp-body > .scroll { flex: 1; min-height: 0; }
+.lc-list { padding: 4px 0 8px; }
+.lc-row { display: flex; gap: 8px; padding: 6px 12px 2px; }
+.lc-row.paid { padding: 4px 8px; }
+.lc-avatar { width: 24px; height: 24px; margin-top: 1px; }
+.lc-main { flex: 1; min-width: 0; }
+.lc-head { display: flex; align-items: center; gap: 6px; min-width: 0; height: 16px; }
+.lc-name { min-width: 0; font-size: 12px; font-weight: 500; color: var(--secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lc-badge { flex: none; height: 14px; padding: 0 5px; border-radius: 3px; font-size: 10px; font-weight: 700; line-height: 14px; white-space: nowrap; }
+.lc-badge.owner { background: #ffd600; color: #0f0f0f; }
+.lc-badge.moderator { background: #5e85f2; color: #ffffff; }
+.lc-badge.member { background: #2ca640; color: #ffffff; }
+.lc-text { margin-top: 2px; font-size: 14px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; -webkit-user-select: text; user-select: text; }
+.lc-emoji { display: inline-block; width: 18px; height: 18px; overflow: hidden; vertical-align: -4px; }
+/* a Super Chat / Super Sticker: a card in its colours (set inline), the amount on a band on top */
+.lc-card { overflow: hidden; border-radius: 8px; background: var(--surface); }
+.lc-amount { height: 28px; padding: 0 12px; font-size: 13px; font-weight: 700; line-height: 28px; background: var(--surface-high); color: var(--text); }
+.lc-card-body { display: flex; gap: 8px; padding: 8px 10px 10px; }
+.lc-card .lc-name { color: inherit; opacity: .75; }
+.lc-card .lc-text { margin-top: 2px; }
+.lc-foot { padding: 12px 16px; font-size: 13px; line-height: 1.4; color: var(--secondary); text-align: center; }
+.lc-foot.lc-retry { color: var(--link); }
+/* "↓ Latest messages": shown while the viewer has scrolled up; it brings the list back to the newest message */
+.lc-jump { position: absolute; left: 50%; bottom: 12px; z-index: 3; height: 30px; padding: 0 14px; border-radius: 15px;
+  background: var(--chip-sel); color: var(--chip-sel-text); font-size: 13px; font-weight: 500; line-height: 30px; white-space: nowrap;
+  transform: translate3d(-50%, 0, 0); box-shadow: 0 2px 8px rgba(0, 0, 0, .3); }
+.lc-jump:active { opacity: .7; }

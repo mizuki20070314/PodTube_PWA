@@ -8,9 +8,17 @@
   // ---------------------------------------------------------------------------------------------------------------
   // Channel
   // ---------------------------------------------------------------------------------------------------------------
+  /** The params of a channel's Videos tab and of its Live tab (the "streams" grid of the WEB client), see ChannelTab in Models.swift. */
+  var VIDEOS_PARAMS = 'EgZ2aWRlb3PyBgQKAjoA', LIVE_PARAMS = 'EgdzdHJlYW1z8gYECgJ6AA==';
+  /** Tab params come percent-encoded (`%3D%3D`) or not: both forms are compared decoded. */
+  function tabParams(p) { try { return decodeURIComponent(p || ''); } catch (e) { return p || ''; } }
+  function isLiveTab(t) { return !!t && tabParams(t.params) === LIVE_PARAMS; }
+
   S.channel = function (channelId, name) {
     var info = null, tabIndex = 0, loadedInfo = false;
     var lazy = PT.lazyLoader(null);
+    // the Live tab: its answer is asked for once, with the channel; the tab joins the strip once the channel and the answer are both in
+    var live = null, liveAsked = false, liveUnused = false;
 
     // header: banner, avatar, name, stats, subscribe button, tab strip
     var banner = PT.mkImg('chh-banner');
@@ -34,12 +42,48 @@
       bannerBox.hidden = !info.banner;
       if (info.banner) lazy.set(banner, info.banner);
       if (subBtn._refresh) subBtn._refresh();
+      renderTabs();
+    }
+
+    function renderTabs() {
       PT.clear(tabsEl);
       info.tabs.forEach(function (t, i) {
         var b = h('button', { class: 'chh-tab' + (i === tabIndex ? ' sel' : ''), type: 'button' }, h('span', { text: t.title }));
         b.addEventListener('click', function () { selectTab(i); });
         tabsEl.appendChild(b);
       });
+    }
+
+    /** Asks for the Live tab (once; again after a failure). */
+    function askLive() {
+      if (liveAsked) return;
+      liveAsked = true;
+      PT.api.channelLive(channelId).then(function (r) {
+        live = r || null;
+        liveUnused = !!(live && live.page);
+        addLiveTab();
+      }, function () { liveAsked = false; });
+    }
+
+    /** The Live tab goes after the Videos tab (after the first tab when the channel has none), as the official app orders them. */
+    function addLiveTab() {
+      if (!info || !live || !live.present || info.tabs.some(isLiveTab)) return;
+      var at = Math.min(1, info.tabs.length);
+      for (var k = 0; k < info.tabs.length; k++) {
+        if (tabParams(info.tabs[k].params) === VIDEOS_PARAMS) { at = k + 1; break; }
+      }
+      info.tabs.splice(at, 0, { title: PT.t('channel.live'), params: LIVE_PARAMS, selected: false });
+      if (tabIndex >= at) tabIndex += 1;                 // the tabs from `at` on move one place to the right, and so does the selected one
+      renderTabs();
+    }
+
+    /** The first page of the Live tab: the answer that came with the channel serves once; a later visit asks again. */
+    function liveFirstPage(i0) {
+      feed.endpoint = 'web';                             // the continuations of this grid are the WEB client's
+      var reuse = !!(live && live.page && liveUnused);
+      liveUnused = false;
+      if (reuse) return Promise.resolve(fill(live.page, i0));
+      return PT.api.channelLive(channelId).then(function (r) { return fill((r && r.page) || { items: [] }, i0); });
     }
 
     var askedKey = 'asked-' + channelId;
@@ -58,6 +102,7 @@
           var v = Object.assign({}, it.video);
           if (!v.channelName) v.channelName = i.name;
           if (!v.channelId) v.channelId = i.id;
+          if (!v.channelAvatar) v.channelAvatar = i.avatar || '';
           return { type: 'video', video: v };
         }
         if (it.type === 'shorts') {
@@ -74,10 +119,13 @@
         feed.endpoint = 'browse';
         if (info && tabIndex < info.tabs.length && (!loadedInfo || tabIndex !== 0)) {
           var tab = info.tabs[tabIndex], i0 = info;
+          if (isLiveTab(tab)) return liveFirstPage(i0);
           return PT.api.channelTab(i0.id, tab.params).then(function (page) { return fill(page, i0); });
         }
+        askLive();
         return PT.api.channel(channelId).then(function (i) {
           info = i; loadedInfo = true;
+          addLiveTab();
           scr.setTitle(i.name);
           configureHeader();
           syncSubscription(i);
@@ -85,6 +133,10 @@
           page.continuation = null;                                // the Home tab is a set of shelves; shown as a flat list
           return fill(page, i);
         });
+      },
+      // the next pages of a tab name their channel too (the Live tab's videos carry no byline), as its first page does
+      fetchMore: function (token, endpoint) {
+        return PT.api.continuation(token, endpoint).then(function (page) { return info ? fill(page, info) : page; });
       }
     });
 
