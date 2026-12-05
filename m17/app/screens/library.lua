@@ -12,7 +12,6 @@ local store = require("core.store")
 local account = require("core.account")
 local nav = require("core.nav")
 local I = require("core.i18n")
-local HistoryMerge = require("core.historymerge")
 local U = require("lib.util")
 
 local c = theme.c
@@ -108,40 +107,35 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- the account's lists
 ---------------------------------------------------------------------------------------------------------------------
+--- the history is asked for again this long after it comes back on top (a play shows in the account about 10 s after it starts)
+local HISTORY_RELOAD_SECS = 15
+
 function L.account(kind)
   local browse_id = ({ history = "FEhistory", watchLater = "VLWL", liked = "VLLL", playlists = "FEplaylist_aggregation" })[kind]
   local titles = { history = I.t("library.history"), watchLater = I.t("library.watchLater"), liked = I.t("library.liked"), playlists = I.t("library.playlists") }
   local self = setmetatable({ name = "account_" .. kind, title = titles[kind] }, Base)
-  local merge
   local me = self
+  self.inflight = 0            -- first-page requests on their way
+  self.owner = store.auth      -- the sign-in the list was loaded for: store.auth is replaced on sign-in and dropped on sign-out
   self.feed = Feed.new({
     endpoint = "tv",
     fetch_first = function(cb, user, feed)
       feed.endpoint = "tv"
       if not account.signed_in() then cb({ code = "auth", message = I.t("account.signInRequired"), status = 401 }); return end
-      merge = kind == "history" and HistoryMerge.session() or nil
+      local who = store.auth
+      me.inflight = me.inflight + 1
       Net.post("acct/browse", { browseId = browse_id }, function(err, page)
-        if err then
-          -- the account's list could not be loaded: what was played here is better than nothing
-          if merge and err.code ~= "auth" then
-            local items = merge.page({}, true)
-            local cut = {}
-            for i = 1, math.min(#items, HistoryMerge.limit) do cut[i] = items[i] end
-            cb(nil, { items = cut })
-            return
-          end
-          cb(err)
-          return
-        end
-        if merge then page.items = merge.page(page.items or {}, not page.continuation) end
-        cb(nil, page)
+        me.inflight = me.inflight - 1
+        -- an answer for an account that was signed out or switched meanwhile is dropped; the list is loaded for the current one
+        if store.auth ~= who then me:reload_for_account(); return end
+        cb(err, page)
       end, { auth = true })
     end,
     fetch_more = function(token, endpoint, cb)
+      local who = store.auth
       Net.post("continuation", { token = token, endpoint = endpoint }, function(err, page)
-        if err then cb(err); return end
-        if merge then page.items = merge.page(page.items or {}, not page.continuation) end
-        cb(nil, page)
+        if store.auth ~= who then me:reload_for_account(); return end
+        cb(err, page)
       end, { auth = true })
     end,
   })
@@ -164,8 +158,32 @@ function L.account(kind)
       nav.video_menu(v, extra)
     end,
   })
+  --- the list is loaded for the account that is signed in now (a list of another account is cleared first)
+  function self:reload_for_account(user_refresh)
+    if self.owner ~= store.auth then self.owner = store.auth; self.feed:clear() end
+    self.feed:reload(user_refresh)
+  end
+  --- asked again only when nothing is on its way and the list is at its top (a list scrolled down keeps its place)
+  function self:reload_if_idle()
+    if App.top() ~= self or self.inflight > 0 or self.feed.loading_more or self.feed.state == "loading" then return end
+    if self.list.target > 0 or self.list.scroll > 0.5 then return end
+    self:reload_for_account()
+  end
+  self.update = function(s, dt)
+    if s.owner ~= store.auth then s:reload_for_account() end        -- signed in or out since the list was loaded
+    if s.reload_at and love.timer.getTime() >= s.reload_at then s.reload_at = nil; s:reload_if_idle() end
+    s.list:update(dt)
+  end
+  if kind == "history" then
+    -- back on top (the watch page popped; the mini player keeps playing): asked now, and once more HISTORY_RELOAD_SECS later
+    self.resume = function(s)
+      App.dirty = true
+      s:reload_if_idle()
+      s.reload_at = love.timer.getTime() + HISTORY_RELOAD_SECS
+    end
+  end
   self.feed:reload()
-  self.extra_action = function(act) if act == "start" then self.feed:reload(true); return true end end
+  self.extra_action = function(act) if act == "start" then self:reload_for_account(true); return true end end
   return self
 end
 

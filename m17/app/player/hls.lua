@@ -43,5 +43,20 @@ function M.choose_variant(variants, cap)
   return best or smallest
 end
 
+--- The master playlist that ffmpeg reads for a LIVE stream (player/ffargs.lua): the chosen picture (`video_url`) and its sound
+--- (`audio_url`), both absolute.  Without an audio rendition the picture is muxed and the sound is inside it.  One input holding
+--- both lets ffmpeg's HLS demuxer open the two playlists in one pass and start them at the same segment.
+function M.live_master(video_url, audio_url, bandwidth)
+  local bw = math.max(1, math.floor(tonumber(bandwidth) or 1))
+  local out = { "#EXTM3U" }
+  if audio_url then
+    out[#out + 1] = '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="pt",NAME="sound",DEFAULT=YES,AUTOSELECT=YES,URI="' .. audio_url .. '"'
+    out[#out + 1] = "#EXT-X-STREAM-INF:BANDWIDTH=" .. bw .. ',AUDIO="pt"'
+  else
+    out[#out + 1] = "#EXT-X-STREAM-INF:BANDWIDTH=" .. bw
+  end
+  out[#out + 1] = video_url
+  return table.concat(out, "\n") .. "\n"
+end
 
 return M

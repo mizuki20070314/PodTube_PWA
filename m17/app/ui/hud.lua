@@ -24,8 +24,24 @@ local function seekbar(x, y, w, frac, target, chapters, duration, buffering)
   D.circle(kx, y + 2, target and 6 or 5, c.red)
 end
 
+--- a live stream plays (the player knows it; a caller may say so with s.live)
+local function is_live(s)
+  if s and s.live ~= nil then return s.live and true or false end
+  return require("player.player").is_live() and true or false
+end
+
+--- a live stream has no length and no place to seek to: a red LIVE tag (grey "ended" when the broadcast is over) and a full bar
+local function live_tag(s, a)
+  local ended = s.state == "ended"
+  local text = I.t(ended and "video.liveEnded" or "video.live")
+  local tw = T.width(text, 11, "bold")
+  D.rect(14, HH - 50, tw + 14, 16, ended and { 0.35, 0.35, 0.35, 1 } or c.red, 3, a)
+  T.print(text, 21, HH - 48, 11, "bold", { 1, 1, 1, a })
+  seekbar(14, HH - 28, W - 28, 1, nil, nil, 0)
+end
+
 --- Draws the controls.  s = { title=, position=, duration=, state=, pending=, chapters=, captions_on=, alpha=,
---- has_prev=, has_next=, speed=, error=, hint=, cue=, stats=  }
+--- has_prev=, has_next=, speed=, error=, hint=, cue=, stats=, live= (optional: the player is asked otherwise)  }
 function H.draw(s)
   local a = s.alpha or 1
   if s.cue and s.cue ~= "" then
@@ -62,16 +78,19 @@ function H.draw(s)
   -- time + seek bar
   local pos = s.pending or s.position or 0
   local dur = s.duration or 0
-  local frac = dur > 0 and pos / dur or 0
-  local label = U.clock(pos) .. " / " .. U.clock(dur)
-  T.print(label, 14, HH - 50, 12, "medium", { 1, 1, 1, a })
-  if s.speed and math.abs(s.speed - 1) > 0.01 then
-    T.print(string.format("%gx", s.speed), W - 90, HH - 50, 12, "bold", { 1, 1, 1, a })
+  if is_live(s) then
+    live_tag(s, a)
+  else
+    local label = U.clock(pos) .. " / " .. U.clock(dur)
+    T.print(label, 14, HH - 50, 12, "medium", { 1, 1, 1, a })
+    if s.speed and math.abs(s.speed - 1) > 0.01 then
+      T.print(string.format("%gx", s.speed), W - 90, HH - 50, 12, "bold", { 1, 1, 1, a })
+    end
+    if s.chapter then
+      T.line(s.chapter, 150, HH - 50, W - 260, 12, "regular", { 1, 1, 1, a * 0.85 })
+    end
+    seekbar(14, HH - 28, W - 28, s.position and dur > 0 and (s.position / dur) or 0, s.pending and dur > 0 and (s.pending / dur) or nil, s.chapters, dur)
   end
-  if s.chapter then
-    T.line(s.chapter, 150, HH - 50, W - 260, 12, "regular", { 1, 1, 1, a * 0.85 })
-  end
-  seekbar(14, HH - 28, W - 28, s.position and dur > 0 and (s.position / dur) or 0, s.pending and dur > 0 and (s.pending / dur) or nil, s.chapters, dur)
   if s.hint then
     T.line(s.hint, 8, HH - 20, W - 16, 10, "regular", { 1, 1, 1, 0.75 * a }, "center")
   end
@@ -109,7 +128,8 @@ end
 function H.draw_stats(s)
   if not s then return end
   local lines = {
-    string.format("%dx%d @%.3gfps  %s", s.w or 0, s.h or 0, s.fps or 0, s.speed and ("x" .. s.speed) or ""),
+    is_live(s) and string.format("LIVE  %dx%d @%.3gfps", s.w or 0, s.h or 0, s.fps or 0)
+      or string.format("%dx%d @%.3gfps  %s", s.w or 0, s.h or 0, s.fps or 0, s.speed and ("x" .. s.speed) or ""),
     string.format("frames %d  shown %d  dropped %d", s.frames or 0, s.displayed or 0, s.dropped or 0),
     string.format("audio buffer %d/%dms  xruns %d", math.floor(s.delay_ms or 0), math.floor(s.latency_ms or 0), s.xruns or 0),
     string.format("A/V %+dms  late %dms  repairs %d", math.floor(s.skew_ms or 0), math.floor(s.late_ms or 0), s.fixes or 0),

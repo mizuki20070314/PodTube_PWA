@@ -3,6 +3,10 @@ return {
   ["player.hintToggle"] = {"再生/停止", "Play/Pause"},
   ["player.hintSeek"] = {"±10秒", "±10s"},
   ["player.hintBack"] = {"戻る", "Back"},
+  ["player.liveNoSeek"] = {"ライブは時間を移動できません", "Live can't be seeked"},
+  ["player.liveSpeed"] = {"ライブは 1 倍速で再生します", "Live plays at 1x speed"},
+  ["video.liveNotStarted"] = {"この配信はまだ始まっていません（公開予定）", "This live stream hasn't started yet (scheduled)"},
+  ["video.liveEnded"] = {"配信終了", "Ended"},
   ["kb.search"] = {"検索", "Search"},
   ["kb.ok"] = {"決定", "OK"},
   ["kb.hintMode"] = {"文字種", "Mode"},
@@ -48,4 +52,7 @@ return {
   ["btn.r2"] = {"R2（ページ下・進める）", "R2 (Page down / forward)"},
   ["btn.start"] = {"START（全画面・更新）", "START (Fullscreen / Refresh)"},
   ["btn.select"] = {"SELECT（再生中の動画を開く）", "SELECT (Open now playing)"},
+  ["livechat.failed"] = {"チャットを読み込めませんでした", "Couldn't load the chat"},
+  ["livechat.hintMode"] = {"Ⓧ 切替", "Ⓧ Switch"},
+  ["livechat.hintLatest"] = {"START 最新へ", "START Latest"},
 }

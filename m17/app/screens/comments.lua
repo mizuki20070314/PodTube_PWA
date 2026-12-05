@@ -34,7 +34,8 @@ function Comments.new(token, sort_tokens, count_text, first_page, video)
       Net.post("comments", { token = tok }, function(err, page) if err then cb(err) else cb(nil, to_page(page)) end end)
     end,
   })
-  self.list = FeedList.new(self.feed, { shoulder_page = true, empty_text = I.t("comments.empty") })
+  self.list = FeedList.new(self.feed, { shoulder_page = true, empty_text = I.t("comments.empty"),
+    on_comment = function(cm) me:open_replies(cm) end })
   if first_page and first_page.comments and #first_page.comments > 0 then
     self.feed:set_page(to_page(first_page))
   else
@@ -52,6 +53,12 @@ function Comments:show_sort()
     end }
   end
   if #items > 0 then App.open_sheet({ title = I.t("comments.title"), items = items }) end
+end
+
+--- A on a comment with replies: its replies over this list (the list keeps its place); a comment without replies does nothing
+function Comments:open_replies(cm)
+  if not (cm and cm.repliesToken and (cm.replyCount or 0) > 0) then return end
+  App.push(require("screens.replies").new(cm))
 end
 
 function Comments:action(act, kind)

@@ -17,6 +17,13 @@ local STYLES = {
   compact = { row = 62, thumb_w = 96, thumb_h = 54, title = 12, sub = 10, title_pitch = 15, sub_pitch = 13, lines = 2 },
 }
 local ROW_CHANNEL, ROW_SHELF, ROW_TEXT = 58, 124, 36
+local REPLY_AV, REPLY_TEXT = 32, 24       -- a reply is indented: its picture and its text move right (the picture is smaller)
+
+--- the "N replies" line (and its button) of a top-level comment that has replies to open
+local function shows_replies(it)
+  local cm = it.comment
+  return it.kind == nil and (cm.replyCount or 0) > 0 and type(cm.repliesToken) == "string" and cm.repliesToken ~= ""
+end
 
 function FL.new(feed, opts)
   local l = setmetatable({}, FL)
@@ -72,9 +79,10 @@ function FL:relayout(w)
     local row = { it = it, y = y, h = h }
     if it.type == "comment" then
       local cm = it.comment
-      row.block = T.layout(cm.text or "", w - 58, { size = 11, lines = 6, pitch = 14 })
-      row.head = T.layout((cm.author or "") .. ((cm.published and cm.published ~= "") and (" · " .. cm.published) or ""), w - 58, { size = 10, weight = "medium", lines = 1, pitch = 13 })
-      row.h = 14 + row.block.h + 22 + ((cm.replyCount or 0) > 0 and 14 or 0)
+      local tw = w - 58 - (it.kind == "reply" and REPLY_TEXT or 0)
+      row.block = T.layout(cm.text or "", tw, { size = 11, lines = 6, pitch = 14 })
+      row.head = T.layout((cm.author or "") .. ((cm.published and cm.published ~= "") and (" · " .. cm.published) or ""), tw, { size = 10, weight = "medium", lines = 1, pitch = 13 })
+      row.h = 14 + row.block.h + 22 + (shows_replies(it) and 14 or 0)
     end
     rows[#rows + 1] = row
     y = y + row.h
@@ -178,6 +186,7 @@ function FL:activate()
   elseif it.type == "video" and o.on_play then o.on_play(it.video, self)
   elseif it.type == "channel" and o.on_channel then o.on_channel(it.channel)
   elseif it.type == "playlist" and o.on_playlist then o.on_playlist(it.playlist)
+  elseif it.type == "comment" and o.on_comment then o.on_comment(it.comment, self)
   elseif it.type == "shorts" and o.on_shorts then o.on_shorts(it.videos, self.sub) end
 end
 
@@ -301,17 +310,29 @@ local function draw_shelf_row(self, row, x, y, w, focused)
   D.unclip()
 end
 
+--- kind "parent": the comment whose replies are open (on a tinted background, no button); kind "reply": indented, with a
+--- smaller picture; no kind: a comment of the list (its "N replies" button opens them)
 local function draw_comment_row(self, row, x, y, w, focused)
-  local cm = row.it.comment
+  local it = row.it
+  local cm = it.comment
+  local reply = it.kind == "reply"
+  if it.kind == "parent" then
+    D.rect(x, y, w, row.h, c.surface)
+    if focused then D.outline(x + 3, y + 1, w - 6, row.h - 2, c.white, 8, 1.5) end
+  end
+  local size = reply and 22 or 28
+  local ax = x + 8 + (reply and REPLY_AV or 0)
+  local tx = x + 48 + (reply and REPLY_TEXT or 0)
   local img = Img.get(Img.avatar_url(cm.avatar, 64))
-  D.avatar(img, x + 8 + 14, y + 8 + 14, 28)
-  T.draw_block(row.head, x + 48, y + 6, cm.isOwner and c.white or c.secondary)
-  T.draw_block(row.block, x + 48, y + 20, c.text)
+  D.avatar(img, ax + size / 2, y + 8 + size / 2, size)
+  T.draw_block(row.head, tx, y + 6, cm.isOwner and c.white or c.secondary)
+  T.draw_block(row.block, tx, y + 20, c.text)
   local fy = y + 20 + row.block.h + 3
-  D.icon("thumb_up_outline", x + 48, fy, 13, c.secondary)
-  T.print(tostring(cm.likes or ""), x + 66, fy, 10, "regular", c.secondary)
-  if (cm.replyCount or 0) > 0 then
-    T.print(I.t("comments.replies", tostring(cm.replyCount)), x + 48, fy + 14, 10, "medium", c.link)
+  D.icon("thumb_up_outline", tx, fy, 13, c.secondary)
+  T.print(tostring(cm.likes or ""), tx + 18, fy, 10, "regular", c.secondary)
+  if shows_replies(it) then
+    T.print(I.t("comments.replies", tostring(cm.replyCount)), tx, fy + 14, 10, "medium", c.link)
+    if focused then T.print("Ⓐ", x + w - 26, fy + 14, 11, "bold", c.text) end
   end
 end
 

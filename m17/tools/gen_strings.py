@@ -5,7 +5,7 @@
 """
 import json, os, re
 
-PWA = r"C:\Users\Mizuki\podtube-pwa\pwa\web\js"
+PWA = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "web", "js")
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "data", "strings.lua")
 
 Q = r"""('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""

@@ -19,20 +19,30 @@ local W, H = theme.W, theme.H
 local Channel = {}
 Channel.__index = Channel
 
+-- the params of a channel's Videos tab and of its Live tab (the WEB client's "streams" grid)
+local VIDEOS_PARAMS, LIVE_PARAMS = "EgZ2aWRlb3PyBgQKAjoA", "EgdzdHJlYW1z8gYECgJ6AA=="
+
 local asked = {}
 
 local function as_item(i)
   return { id = i.id, name = i.name, handle = i.handle, avatar = i.avatar, subscribers = i.subscribers, videoCount = i.videoCount }
 end
 
---- videos on channel tabs carry no byline of their own
+--- tab params come percent-encoded (%3D) or not: both forms are compared decoded
+local function decoded(p)
+  return ((p or ""):gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end))
+end
+local function is_live_tab(t) return t ~= nil and decoded(t.params) == LIVE_PARAMS end
+
+--- videos on channel tabs carry no byline of their own: the channel's name, id and picture are filled in
 local function fill(page, info)
-  local out = { items = {}, sections = page.sections, continuation = page.continuation }
+  local out = { items = {}, sections = page.sections, continuation = page.continuation, endpoint = page.endpoint }
   for _, it in ipairs(page.items or {}) do
     if it.type == "video" then
       local v = U.copy(it.video)
       if not v.channelName or v.channelName == "" then v.channelName = info.name end
       if not v.channelId or v.channelId == "" then v.channelId = info.id end
+      if not v.channelAvatar or v.channelAvatar == "" then v.channelAvatar = info.avatar or "" end
       out.items[#out.items + 1] = { type = "video", video = v }
     elseif it.type == "shorts" then
       local vs = {}
@@ -49,8 +59,16 @@ local function fill(page, info)
   return out
 end
 
+--- a page of the Live tab: its videos carry the byline, and its continuations are the WEB client's ("web")
+local function live_page(page, info)
+  local out = fill(page, info)
+  out.endpoint = "web"
+  return out
+end
+
 function Channel.new(channel_id, name)
-  local self = setmetatable({ name = "channel", channel_id = channel_id, title = name or "", info = nil, tab = 1, tab_focus = 1, loaded_info = false }, Channel)
+  local self = setmetatable({ name = "channel", channel_id = channel_id, title = name or "", info = nil, tab = 1, tab_focus = 1,
+    loaded_info = false, live = nil, live_asked = false, live_unused = false }, Channel)
   local me = self
   self.feed = Feed.new({
     endpoint = "browse",
@@ -59,21 +77,36 @@ function Channel.new(channel_id, name)
       local info = me.info
       if info and me.tab <= #info.tabs and (not me.loaded_info or me.tab ~= 1) then
         local tab = info.tabs[me.tab]
+        if is_live_tab(tab) then
+          feed.endpoint = "web"
+          me:fetch_live(cb, info)
+          return
+        end
         Net.get("channeltab", { id = info.id, params = tab.params }, function(err, page)
           if err then cb(err); return end
           cb(nil, fill(page, info))
         end)
         return
       end
+      me:ask_live()
       Net.get("channel", { id = channel_id }, function(err, i)
         if err then cb(err); return end
         me.info, me.loaded_info = i, true
         me.title = i.name
         me:sync_subscription(i)
+        me:add_live_tab()
         me.list:set_pre(me:make_pre())
         local page = U.copy(i.firstPage or { items = {} })
         page.continuation = nil          -- the Home tab is a set of shelves; shown as a flat list
         cb(nil, fill(page, i))
+      end)
+    end,
+    --- the next page of a tab: its videos carry the channel's byline as the first page does
+    fetch_more = function(token, endpoint, cb)
+      local info = me.info
+      Net.post("continuation", { token = token, endpoint = endpoint }, function(err, page)
+        if err then cb(err); return end
+        cb(nil, info and fill(page, info) or page)
       end)
     end,
   })
@@ -97,6 +130,45 @@ function Channel:sync_subscription(i)
   Net.get("acct/subscribed", { id = i.id }, function(err, r)
     if not err and r.subscribed then store.subscribe(as_item(i)) end
   end, { auth = true })
+end
+
+--- the Live tab is asked for once, with the channel (again after a failure)
+function Channel:ask_live()
+  if self.live_asked then return end
+  self.live_asked = true
+  Net.get("channellive", { id = self.channel_id }, function(err, r)
+    if err or type(r) ~= "table" then self.live_asked = false; return end
+    self.live = r
+    self.live_unused = r.page ~= nil
+    self:add_live_tab()
+  end)
+end
+
+--- the Live tab joins the strip after the Videos tab (after the first tab when there is none), as the official app orders
+--- them.  The selected tab and the focus follow the tabs they point to when a tab goes in before them.
+function Channel:add_live_tab()
+  local info = self.info
+  if not info or not info.tabs or not self.live or not self.live.present then return end
+  for _, t in ipairs(info.tabs) do if is_live_tab(t) then return end end
+  local at = math.min(2, #info.tabs + 1)
+  for k, t in ipairs(info.tabs) do
+    if decoded(t.params) == VIDEOS_PARAMS then at = k + 1; break end
+  end
+  table.insert(info.tabs, at, { title = I.t("channel.live"), params = LIVE_PARAMS, selected = false })
+  if self.tab >= at then self.tab = self.tab + 1 end
+  if self.tab_focus >= at then self.tab_focus = self.tab_focus + 1 end
+  self.list:set_pre(self:make_pre())
+end
+
+--- the first page of the Live tab: the answer that came with the channel serves once; a later visit asks again
+function Channel:fetch_live(cb, info)
+  local reuse = self.live_unused and self.live and self.live.page
+  self.live_unused = false
+  if reuse then cb(nil, live_page(self.live.page, info)); return end
+  Net.get("channellive", { id = self.channel_id }, function(err, r)
+    if err then cb(err); return end
+    cb(nil, live_page((r and r.page) or { items = {} }, info))
+  end)
 end
 
 function Channel:select_tab(i)

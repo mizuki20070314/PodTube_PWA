@@ -19,6 +19,7 @@ local account = require("core.account")
 local nav = require("core.nav")
 local I = require("core.i18n")
 local U = require("lib.util")
+local LiveChat = require("core.livechat")
 
 local c = theme.c
 local W, H = theme.W, theme.H
@@ -49,6 +50,7 @@ function Watch.new(video, opts)
   self.first_comment = nil
   self.channel = nil
   self.cstat = { w = 0 }
+  self.chat = nil                 -- the live chat of the video on screen, while it is on air (core/livechat.lua)
   local me = self
   self.related = Feed.new({
     endpoint = "next",
@@ -80,7 +82,10 @@ end
 
 function Watch:resume() App.dirty = true end
 
+function Watch:leave() self:stop_chat() end
+
 function Watch:load_content(v)
+  self:stop_chat()
   self.video = v
   self.info, self.first_comment, self.channel = nil, nil, nil
   self.expanded, self.disliked = false, false
@@ -163,6 +168,7 @@ function Watch:apply_info(w)
     App.dirty = true
   end)
   self.list:invalidate()
+  self:refresh_live()
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -223,6 +229,28 @@ function Watch:press_button(b)
     nav.download_menu(v)
   end
   self.list:invalidate()
+end
+
+--- the row of the live chat (in the place of the comments while the stream is on air): the title, the viewers, and the newest
+--- message as "author: text"
+local function chat_row(me, x, y, w, focused)
+  local s, info = me.chat, me.info or {}
+  D.rect(x + 6, y + 3, w - 12, 48, c.surface, 8)
+  local title = I.t("livechat.title")
+  T.print(title, x + 16, y + 7, 11, "bold", c.text)
+  local views = (info.views and info.views ~= "" and info.views) or info.viewsShort or ""
+  T.print(views, x + 16 + T.width(title, 11, "bold") + 8, y + 8, 10, "regular", c.secondary)
+  D.icon("chevron_right", x + w - 30, y + 6, 18, c.secondary)
+  local m = s:last_message()
+  if m then
+    local img = Img.get(Img.avatar_url(m.avatar, 48))
+    D.avatar(img, x + 24, y + 36, 16)
+    T.line(tostring(m.author or "") .. ": " .. LiveChat.plain(m, I.t("livechat.sticker")), x + 38, y + 29, w - 70, 11, "regular", c.text)
+  else
+    local key = s:status_key()
+    T.line(key and I.t(key) or "", x + 16, y + 29, w - 32, 11, "regular", c.secondary)
+  end
+  if focused then D.outline(x + 5, y + 2, w - 10, 50, c.white, 8, 2) end
 end
 
 function Watch:make_pre()
@@ -332,10 +360,12 @@ function Watch:make_pre()
     activate = function() me.expanded = not me.expanded; me.list:invalidate() end,
   }
 
-  -- comments
+  -- comments, or the live chat of a stream on air (the same place and height)
   rows[#rows + 1] = {
-    h = function(row, w) return (me.info and me.info.commentsToken) and 54 or 0 end,
+    name = "comments",
+    h = function(row, w) return (me.chat or (me.info and me.info.commentsToken)) and 54 or 0 end,
     draw = function(row, x, y, w, focused)
+      if me.chat then return chat_row(me, x, y, w, focused) end
       if not (me.info and me.info.commentsToken) then return end
       D.rect(x + 6, y + 3, w - 12, 48, c.surface, 8)
       T.print(I.t("video.comments"), x + 16, y + 7, 11, "bold", c.text)
@@ -370,7 +400,45 @@ function Watch:make_pre()
   return rows
 end
 
+--- the live chat runs while this page is on the stack and its video is on air (also while a screen is on top of it); it stops
+--- with this page (Ⓑ to the mini player: nothing would show it there, and the page starts it again when it is opened), with
+--- another video, and when the stream goes off air (the chat screen goes with it)
+
+--- is the video on screen on air?  The player's answer for it decides (its isLiveNow); until the player has one, the watch page's
+--- text-based answer (isLive) stands.
+function Watch:on_air_now()
+  local v, cur = self.video, Player.current
+  if not v or not cur or cur.id ~= v.id then return false end
+  -- the play info of this video decides as soon as it is there, whichever of the two came first
+  local pi = Player.info
+  if pi and pi.videoId == v.id and type(pi.isLiveNow) == "boolean" then return pi.isLiveNow end
+  local w = self.info
+  return (w ~= nil and w.isLive == true)
+end
+
+function Watch:refresh_live()
+  local want = (self:on_air_now() and self.video.id) or nil
+  if (self.chat and self.chat.videoId or nil) == want then return end
+  self:stop_chat()
+  if want then
+    self.chat = LiveChat.new(want)
+    self.chat:start()
+    self.list:invalidate()
+  end
+end
+
+function Watch:stop_chat()
+  local s = self.chat
+  if not s then return end
+  self.chat = nil
+  s:stop()
+  self.list:invalidate()
+  local top = App.top()
+  if top and top.name == "livechat" and top.session == s then App.pop() end
+end
+
 function Watch:open_comments()
+  if self.chat then App.push(require("screens.livechat").new(self.chat)); return end
   local info = self.info
   if not info or not info.commentsToken then return end
   App.push(require("screens.comments").new(info.commentsToken, info.commentSortTokens, info.commentCount, self.first_comment_page, self.video))
@@ -389,7 +457,9 @@ function Watch:show_settings()
     items[#items + 1] = { label = I.t("player.chapters"), icon = "format_list_bulleted", sub = cur and cur.title or nil, on = function() self:show_chapters() end }
   end
   items[#items + 1] = { label = I.t("player.quality"), icon = "hd", sub = quality_label(Player.max_height), on = function() self:show_quality() end }
-  items[#items + 1] = { label = I.t("player.speed"), icon = "speed", sub = Player.speed == 1 and I.t("player.normal") or (Player.speed .. "x"), on = function() self:show_speed() end }
+  if not Player.is_live() then
+    items[#items + 1] = { label = I.t("player.speed"), icon = "speed", sub = Player.speed == 1 and I.t("player.normal") or (Player.speed .. "x"), on = function() self:show_speed() end }
+  end
   items[#items + 1] = { label = I.t("player.captions"), icon = "closed_caption",
     sub = Player.subs.current and Player.subs.current.name or I.t("player.captionsOff"), on = function() self:show_captions() end }
   local tracks = (Player.info and Player.info.audioTracks) or {}
@@ -556,6 +626,8 @@ function Watch:update(dt)
   if cur and self.video and cur.id ~= self.video.id then
     self:load_content(cur)
   end
+  self:refresh_live()
+  if self.chat then self.chat:update() end
   if self.mode == "details" then self.list:update(dt) end
   local now = love.timer.getTime()
   local want = (now < self.hud_until or Player.state == "paused" or Player.state == "ended" or Player.state == "failed") and 1 or 0
@@ -651,10 +723,11 @@ function Watch:draw_details()
   status_overlay(vx, vy, vw, vh)
   D.unclip()
   local pos, dur = Player.position(), Player.duration()
-  D.progress(vx, vy + vh + 4, vw, 3, dur > 0 and pos / dur or 0, c.red, c.surface_high, 1)
+  local live = Player.is_live()
+  D.progress(vx, vy + vh + 4, vw, 3, live and 1 or (dur > 0 and pos / dur or 0), c.red, c.surface_high, 1)
   local icon = (Player.state == "playing" or Player.state == "buffering") and "pause" or "play_arrow"
   D.icon(icon, vx - 1, vy + vh + 10, 16, c.text)
-  T.print(U.clock(pos) .. " / " .. U.clock(dur), vx + 17, vy + vh + 12, 10, "medium", c.text)
+  T.print(live and I.t("video.live") or (U.clock(pos) .. " / " .. U.clock(dur)), vx + 17, vy + vh + 12, 10, "medium", live and c.red or c.text)
   local ty = vy + vh + 30
   local v = self.video
   if v then

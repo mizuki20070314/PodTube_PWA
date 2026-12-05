@@ -12,7 +12,7 @@ from fontTools.svgLib.path import parse_path
 from fontTools.pens.basePen import BasePen
 from PIL import Image, ImageDraw
 
-PWA = r"C:\Users\Mizuki\podtube-pwa\pwa\web\js\01-icons.js"
+PWA = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "web", "js", "01-icons.js")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "app", "data")
 SIZES = [14, 16, 20, 24, 32, 48]
