@@ -39,7 +39,7 @@ env:
   SDK_ARCHIVE_PREFIX: "Legacy-iOS-SDKs-f188cd4e635c290c8a041ce857981c3d1baebdc9"
   SDK_ARCHIVE_SHA256: "39aba7cafaf19014521df0c1a458aef246ef26a5b4fa930ec14606851787b3ad"
   # Tree digest of the extracted SDK (tools/tree_digest.py), checked on every run.
-  SDK_TREE_SHA256: ""
+  SDK_TREE_SHA256: "48580c141fc2ef3f3d08faab4d79c330141085b4af0a1f4dce3b7d658b486519"
 
 jobs:
   build:
@@ -81,7 +81,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/pt-cache/sdk
-          key: pt-sdk-${{ env.SDK_ARCHIVE_SHA256 }}-${{ env.SDK_NAME }}
+          key: pt-sdk-r2-${{ env.SDK_ARCHIVE_SHA256 }}-${{ env.SDK_TREE_SHA256 }}-${{ env.SDK_NAME }}
 
       - name: Fetch and verify SDK (armv6 slices checked on every run)
         run: bash iphone3g/tools/fetch-sdk.sh "$HOME/pt-cache/sdk"

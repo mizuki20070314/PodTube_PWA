@@ -25,7 +25,7 @@ its cache keys from them.
 | libdispatch + BlocksRuntime | `tpoechtrager/apple-libdispatch` `75d416fb…` (main) |
 | cctools-port (ld64-957.1, arm-apple-darwin11) | `tpoechtrager/cctools-port` branch `1035.1.102-ld64-957.1`, `7c795a05…` |
 | ldid | `ProcursusTeam/ldid` `v2.1.5-procursus8`, `linux_x86_64`, sha256 `d7d8c8b0…` |
-| SDK | `iPhoneOS4.3.sdk` from `EachAndOther/Legacy-iOS-SDKs` commit `f188cd4e…`, archive sha256 `39aba7ca…` |
+| SDK | `iPhoneOS4.3.sdk` from `EachAndOther/Legacy-iOS-SDKs` commit `f188cd4e…`, archive sha256 `39aba7ca…`, tree digest `48580c14…` (`tools/tree_digest.py`) |
 
 Why iOS 4.3: the iOS 5.0 and 5.1 SDKs from `growtopiajaw/iPhoneOS-SDK` have armv7-only
 `UIKit`, `MediaPlayer` and `QuartzCore`, so an armv6 app cannot link against them. The 4.3 SDK
@@ -39,8 +39,9 @@ Apple's SDK; it is only used at build time and cached, and it is never uploaded 
    `<prefix>/.pt-toolchain-stamp` records the pins. When it matches, nothing is rebuilt, but the
    ldid hash and the tool binaries are still checked.
 2. `tools/fetch-sdk.sh <dir>` checks the archive sha256 and extracts `iPhoneOS4.3.sdk`. On every
-   run it checks that the link-time libraries exist and that every framework the app links has
-   an armv6 slice (`tools/macho_tool.py archs --require armv6`).
+   run, cache hit or not, it checks that the link-time libraries exist, that every framework the
+   app links has an armv6 slice (`tools/macho_tool.py archs --require armv6`), and that the tree
+   digest matches `SDK_TREE_SHA256`.
 3. `make` (in `iphone3g/`) compiles every `App/**/*.m` and `*.c` with
    `clang-18 -target armv6-apple-ios4.2 -arch armv6 -isysroot $SDK -miphoneos-version-min=4.2 -mno-thumb -fno-objc-arc -O2`.
    It links `crt1.3.1.o` and the objects with cctools' `arm-apple-darwin11-ld` directly, against
@@ -73,7 +74,8 @@ export LDID_VERSION=v2.1.5-procursus8 LDID_SHA256=d7d8c8b06ec913b2778e3e2e0306b5
 export SDK_NAME=iPhoneOS4.3.sdk \
        SDK_ARCHIVE_URL=https://codeload.github.com/EachAndOther/Legacy-iOS-SDKs/zip/f188cd4e635c290c8a041ce857981c3d1baebdc9 \
        SDK_ARCHIVE_PREFIX=Legacy-iOS-SDKs-f188cd4e635c290c8a041ce857981c3d1baebdc9 \
-       SDK_ARCHIVE_SHA256=39aba7cafaf19014521df0c1a458aef246ef26a5b4fa930ec14606851787b3ad
+       SDK_ARCHIVE_SHA256=39aba7cafaf19014521df0c1a458aef246ef26a5b4fa930ec14606851787b3ad \
+       SDK_TREE_SHA256=48580c141fc2ef3f3d08faab4d79c330141085b4af0a1f4dce3b7d658b486519
 
 bash iphone3g/tools/build-toolchain.sh "$HOME/pt-cache/toolchain"
 bash iphone3g/tools/fetch-sdk.sh "$HOME/pt-cache/sdk"
