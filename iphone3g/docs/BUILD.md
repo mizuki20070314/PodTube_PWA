@@ -47,7 +47,9 @@ Apple's SDK; it is only used at build time and cached, and it is never uploaded 
    It links `crt1.3.1.o` and the objects with cctools' `arm-apple-darwin11-ld` directly, against
    the frameworks Foundation, UIKit, CoreGraphics, QuartzCore, MediaPlayer, AudioToolbox,
    SystemConfiguration and CFNetwork, plus `-lobjc -lSystem -lgcc_s.1 -lz`. It signs with ldid,
-   packages the IPA, and runs the gates.
+   packages the IPA, and runs the gates. `make linktest` runs first: it links
+   `tools/linktest/div.c` the same way and fails unless the eight libgcc division helpers
+   (`__udivsi3`, `__modsi3`, `__udivdi3`, ...) bind to `libgcc_s.1.dylib`.
 4. `tools/macho_tool.py report` parses the binary with the standard library only. It fails the
    build unless:
    - there is one armv6 thin `MH_EXECUTE`, not PIE;
@@ -97,6 +99,8 @@ need the Ubuntu steps above.
   mismatch fails the job.
 - The SDK archive sha256 is checked on every download. If GitHub regenerates the codeload zip,
   the job fails and the new hash must be re-pinned after checking the contents.
+- `SDK_TREE_SHA256` must be re-pinned whenever the SDK changes. With the pin unset, the SDK step
+  fails and prints the digest it computed.
 
 ## Known limits
 

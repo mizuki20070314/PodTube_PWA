@@ -66,7 +66,7 @@ jobs:
           path: ~/pt-cache/toolchain
           key: pt-toolchain-r${{ env.TOOLCHAIN_REV }}-libdispatch-${{ env.LIBDISPATCH_SHA }}-cctools-${{ env.CCTOOLS_PORT_SHA }}-ldid-${{ env.LDID_SHA256 }}
 
-      - name: Build toolchain on a cache miss; verify pins either way
+      - name: Build toolchain (skipped internally on a cache hit); verify pins either way
         run: bash iphone3g/tools/build-toolchain.sh "$HOME/pt-cache/toolchain"
 
       - name: Save toolchain cache
