@@ -153,6 +153,7 @@
     [footerButton addTarget:self action:@selector(footerTapped) forControlEvents:UIControlEventTouchUpInside];
     [footerView addSubview:footerButton];
 
+    /* the message lives in the table (it scrolls with the content, below any table header) */
     messageView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, b.size.width, 100)];
     messageView.backgroundColor = [PTTheme background];
     messageView.hidden = YES;
@@ -170,7 +171,7 @@
     [messageButton setTitleColor:[PTTheme link] forState:UIControlStateNormal];
     [messageButton addTarget:self action:@selector(messageButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [messageView addSubview:messageButton];
-    [self.view addSubview:messageView];
+    [table addSubview:messageView];
 
     [self applyInsets];
     [self reloadRows];
@@ -250,7 +251,7 @@
 {
     NSString *text = nil;
     BOOL retry = NO;
-    CGFloat w, textH, total, y;
+    CGFloat w, textH, total, y, headerH;
     CGSize box;
 
     if (table == nil) {
@@ -268,7 +269,7 @@
     } else {
         text = (emptyMessage != nil) ? emptyMessage : PTStr(@"common.empty");
     }
-    box = self.view.bounds.size;
+    box = table.bounds.size;
     w = box.width;
     messageLabel.text = text;
     textH = [PTTheme heightOfText:text font:[UIFont systemFontOfSize:15.0] width:w - 60 lines:0];
@@ -276,10 +277,15 @@
     messageButton.hidden = !retry;
     messageButton.frame = CGRectMake(floor((w - 160) / 2), textH + 14, 160, 36);
     total = textH + (retry ? 50 : 0);
-    y = floor((box.height - total) / 3);
+    /* table coordinates: below the table header, about a third of the way down the visible area */
+    headerH = (table.tableHeaderView != nil) ? table.tableHeaderView.frame.size.height : 0;
+    y = headerH + floor((box.height - headerH - total) / 3);
+    if (y < headerH + 20) {
+        y = headerH + 20;
+    }
     messageView.frame = CGRectMake(0, y, w, total);
     messageView.hidden = NO;
-    [self.view bringSubviewToFront:messageView];
+    [table bringSubviewToFront:messageView];
 }
 
 - (void)reloadRows
