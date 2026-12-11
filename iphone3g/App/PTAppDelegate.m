@@ -1,44 +1,68 @@
 /*
- * PTAppDelegate - builds the window and a navigation stack with the
- * PTRootViewController table. MRC: properties are retained, released in dealloc.
+ * PTAppDelegate - see PTAppDelegate.h. MRC.
  */
 
 #import "PTAppDelegate.h"
-#import "UI/PTRootViewController.h"
+
+#import "Debug/PTDebugControl.h"
+#import "Library/PTLibrary.h"
+#import "Services/PTImageCache.h"
+#import "Services/PTNet.h"
 #import "Services/PTSelfTest.h"
 #import "Services/PTSettings.h"
+#import "UI/PTIcon.h"
+#import "UI/PTRootController.h"
 
 @implementation PTAppDelegate
 
 @synthesize window;
-@synthesize navigationController;
 
 - (void)applicationDidFinishLaunching:(UIApplication *)application
 {
+    PTRootController *root;
+
     UIWindow *w = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
     self.window = w;
     [w release];
 
-    PTRootViewController *root = [[PTRootViewController alloc] initWithStyle:UITableViewStyleGrouped];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:root];
-    [root release];
-    self.navigationController = nav;
-    [nav release];
+    /* reads the provisioning file (server, key, selftest, debug) before anything else uses the settings */
+    NSLog(@"PTAPP launch %@", [[PTSettings shared] summary]);
 
-    self.window.rootViewController = self.navigationController;
+    root = [[PTRootController alloc] init];
+    self.window.rootViewController = root;
+    [root release];
     [self.window makeKeyAndVisible];
 
-    /* Reads the provisioning file (server, key, selftest) before anything else uses the settings. */
-    NSLog(@"PTAPP launch %@", [[PTSettings shared] summary]);
+    /* the lock screen and the headphone buttons; the root controller is the first responder */
+    [application beginReceivingRemoteControlEvents];
+
     if ([[PTSettings shared] selfTestOnLaunch]) {
         [[PTSelfTest shared] start];
     }
+    [[PTDebugControl shared] start];
+}
+
+- (void)applicationDidReceiveMemoryWarning:(UIApplication *)application
+{
+    NSLog(@"PTAPP memory warning");
+    [[PTImageCache shared] purgeMemory];
+    [PTIcon purge];
+    [[PTNet shared] closeIdleConnections];
+}
+
+- (void)applicationDidEnterBackground:(UIApplication *)application
+{
+    [[PTLibrary shared] flush];
+}
+
+- (void)applicationWillTerminate:(UIApplication *)application
+{
+    [[PTLibrary shared] flush];
 }
 
 - (void)dealloc
 {
     [window release];
-    [navigationController release];
     [super dealloc];
 }
 

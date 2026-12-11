@@ -1,0 +1,199 @@
+/*
+ * PTListRow -- see PTListRow.h. MRC, iOS 4.2.
+ */
+#import "PTListRow.h"
+
+#import "../Services/PTJSON.h"
+#import "../Services/PTNet.h"
+#import "PTStrings.h"
+#import "PTTheme.h"
+
+#define PT_ROW_VIDEO_HEIGHT 84.0
+#define PT_ROW_CHANNEL_HEIGHT 68.0
+#define PT_ROW_TEXT_HEIGHT 44.0
+#define PT_ROW_HEADER_MIN 32.0
+
+static NSString *PTJoinParts(NSArray *parts)
+{
+    NSMutableString *s = [NSMutableString string];
+    NSUInteger i;
+    for (i = 0; i < [parts count]; i++) {
+        NSString *p = [parts objectAtIndex:i];
+        if ([p length] == 0) {
+            continue;
+        }
+        if ([s length] > 0) {
+            [s appendString:@" · "];
+        }
+        [s appendString:p];
+    }
+    return s;
+}
+
+@implementation PTListRow
+
+@synthesize kind, identifier, title, subtitle, badge, badgeIsLive, thumbURL, avatarURL, channelName, channelId;
+@synthesize progress, height, entry, thumb, avatar, imageToken;
+
++ (PTListRow *)rowWithKind:(PTRowKind)kind text:(NSString *)text identifier:(NSString *)identifier
+{
+    PTListRow *r = [[[PTListRow alloc] init] autorelease];
+    r.kind = kind;
+    r.title = (text != nil) ? text : @"";
+    r.identifier = (identifier != nil) ? identifier : @"";
+    r.subtitle = @"";
+    r.badge = @"";
+    r.thumbURL = @"";
+    r.avatarURL = @"";
+    r.channelName = @"";
+    r.channelId = @"";
+    r.height = (kind == PTRowVideo || kind == PTRowPlaylist) ? PT_ROW_VIDEO_HEIGHT
+             : (kind == PTRowChannel) ? PT_ROW_CHANNEL_HEIGHT : PT_ROW_TEXT_HEIGHT;
+    return r;
+}
+
++ (PTListRow *)rowWithVideo:(PTVideo *)video
+{
+    PTListRow *r = [PTListRow rowWithKind:PTRowVideo text:video.title identifier:video.videoId];
+    NSString *badgeText = video.duration;
+    r.channelName = video.channelName;
+    r.channelId = video.channelId;
+    r.subtitle = PTJoinParts([NSArray arrayWithObjects:video.channelName, video.views, video.published, nil]);
+    r.thumbURL = video.thumbnail;
+    if (video.isLive) {
+        badgeText = PTStr(@"video.live");
+        r.badgeIsLive = YES;
+    } else if (video.isUpcoming) {
+        badgeText = PTStr(@"video.upcoming");
+    }
+    r.badge = badgeText;
+    return r;
+}
+
++ (PTListRow *)rowWithChannel:(PTChannelRef *)channel
+{
+    PTListRow *r = [PTListRow rowWithKind:PTRowChannel text:channel.name identifier:channel.channelId];
+    r.subtitle = PTJoinParts([NSArray arrayWithObjects:channel.handle, channel.subscribers, nil]);
+    r.avatarURL = channel.avatar;
+    return r;
+}
+
++ (PTListRow *)rowWithPlaylist:(PTPlaylistRef *)playlist
+{
+    PTListRow *r = [PTListRow rowWithKind:PTRowPlaylist text:playlist.title identifier:playlist.playlistId];
+    r.channelName = playlist.channelName;
+    r.subtitle = playlist.channelName;
+    r.thumbURL = playlist.thumbnail;
+    r.badge = playlist.videoCount;
+    return r;
+}
+
++ (PTListRow *)rowWithLibraryEntry:(NSDictionary *)e kind:(PTRowKind)kind
+{
+    if (kind == PTRowChannel) {
+        NSString *name = [e pt_string:@"name"];
+        PTListRow *r = [PTListRow rowWithKind:PTRowChannel text:name identifier:[e pt_string:@"id"]];
+        r.avatarURL = [e pt_string:@"avatar"];
+        r.entry = e;
+        return r;
+    }
+    PTListRow *r = [PTListRow rowWithKind:PTRowVideo text:[e pt_string:@"title"] identifier:[e pt_string:@"id"]];
+    r.channelName = [e pt_string:@"channel"];
+    r.subtitle = r.channelName;
+    r.thumbURL = [e pt_string:@"thumb"];
+    r.badge = [e pt_string:@"duration"];
+    r.channelId = [e pt_string:@"channelId"];
+    r.progress = 0;
+    {
+        double pos = [e pt_double:@"pos"];
+        double dur = [e pt_double:@"dur"];
+        if (dur > 0 && pos > 5) {
+            r.progress = (pos >= dur) ? 1.0 : pos / dur;
+        }
+    }
+    r.entry = e;
+    return r;
+}
+
++ (NSArray *)rowsFromFeed:(PTFeed *)feed
+{
+    NSMutableArray *out = [NSMutableArray array];
+    NSUInteger i, j;
+
+    if (feed == nil) {
+        return out;
+    }
+    for (i = 0; i < [feed.items count]; i++) {
+        PTFeedItem *item = [feed.items objectAtIndex:i];
+        if (item.video != nil) {
+            [out addObject:[PTListRow rowWithVideo:item.video]];
+        }
+        if (item.videos != nil) {
+            for (j = 0; j < [item.videos count]; j++) {
+                PTVideo *v = [item.videos objectAtIndex:j];
+                if (v.videoId != nil && [v.videoId length] > 0) {
+                    [out addObject:[PTListRow rowWithVideo:v]];
+                }
+            }
+        }
+        if (item.channel != nil) {
+            [out addObject:[PTListRow rowWithChannel:item.channel]];
+        }
+        if (item.playlist != nil) {
+            [out addObject:[PTListRow rowWithPlaylist:item.playlist]];
+        }
+        if ([item.text length] > 0) {
+            PTListRow *h = [PTListRow rowWithKind:PTRowHeader text:item.text identifier:@""];
+            CGFloat th = [PTTheme heightOfText:item.text font:[PTTheme bodyFont] width:296 lines:4];
+            h.height = (th + 16 > PT_ROW_HEADER_MIN) ? th + 16 : PT_ROW_HEADER_MIN;
+            [out addObject:h];
+        }
+    }
+    return out;
+}
+
+- (NSDictionary *)videoEntry
+{
+    if (kind != PTRowVideo || [identifier length] == 0) {
+        return nil;
+    }
+    NSMutableDictionary *e = [NSMutableDictionary dictionaryWithCapacity:8];
+    [e setObject:identifier forKey:@"id"];
+    [e setObject:(title != nil ? title : @"") forKey:@"title"];
+    [e setObject:(channelName != nil ? channelName : @"") forKey:@"channel"];
+    [e setObject:(channelId != nil ? channelId : @"") forKey:@"channelId"];
+    [e setObject:(thumbURL != nil ? thumbURL : @"") forKey:@"thumb"];
+    [e setObject:(badge != nil ? badge : @"") forKey:@"duration"];
+    if (entry != nil) {
+        double dur = [entry pt_double:@"dur"];
+        if (dur > 0) {
+            [e setObject:[NSNumber numberWithDouble:dur] forKey:@"dur"];
+        }
+    }
+    return e;
+}
+
+- (void)cancelImage
+{
+    [imageToken cancel];
+    self.imageToken = nil;
+}
+
+- (void)dealloc
+{
+    [self cancelImage];
+    [identifier release];
+    [title release];
+    [subtitle release];
+    [badge release];
+    [thumbURL release];
+    [avatarURL release];
+    [channelName release];
+    [channelId release];
+    [entry release];
+    [thumb release];
+    [avatar release];
+    [super dealloc];
+}
+
+@end

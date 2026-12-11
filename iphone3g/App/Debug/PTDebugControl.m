@@ -1,0 +1,327 @@
+/*
+ * PTDebugControl -- see PTDebugControl.h. MRC, iOS 4.2. Commands are documented in docs/UI.md.
+ */
+#import "PTDebugControl.h"
+
+#import <QuartzCore/QuartzCore.h>
+#include <mach/mach.h>
+
+#import "../Services/PTAPI.h"
+#import "../Services/PTAudioPlayer.h"
+#import "../Services/PTJSON.h"
+#import "../Services/PTSettings.h"
+#import "../UI/PTListRow.h"
+#import "../UI/PTNowPlaying.h"
+#import "../UI/PTRootController.h"
+#import "../UI/PTRouter.h"
+#import "../UI/PTSearchController.h"
+#import "../UI/PTFeedController.h"
+
+#define PT_CTL_BASE @"/var/mobile/Library/com.podtube.iphone3g"
+#define PT_CTL_TICK 0.5
+
+@implementation PTDebugControl {
+    NSTimer *timer;
+    NSString *cmdDir;
+    NSString *shotDir;
+    NSString *lastError;
+}
+
++ (PTDebugControl *)shared
+{
+    static PTDebugControl *shared = nil;
+    @synchronized(self) {
+        if (shared == nil) {
+            shared = [[PTDebugControl alloc] init];
+        }
+    }
+    return shared;
+}
+
+- (id)init
+{
+    self = [super init];
+    if (self) {
+        cmdDir = [[PT_CTL_BASE stringByAppendingPathComponent:@"cmd"] retain];
+        shotDir = [[PT_CTL_BASE stringByAppendingPathComponent:@"shots"] retain];
+    }
+    return self;
+}
+
+- (void)dealloc
+{
+    [timer invalidate];
+    [timer release];
+    [cmdDir release];
+    [shotDir release];
+    [lastError release];
+    [super dealloc];
+}
+
+- (void)start
+{
+    NSFileManager *fm = [NSFileManager defaultManager];
+
+    if (timer != nil || ![[PTSettings shared] debugControl]) {
+        return;
+    }
+    [fm createDirectoryAtPath:cmdDir withIntermediateDirectories:YES attributes:nil error:NULL];
+    [fm createDirectoryAtPath:shotDir withIntermediateDirectories:YES attributes:nil error:NULL];
+    timer = [[NSTimer scheduledTimerWithTimeInterval:PT_CTL_TICK target:self selector:@selector(tick:)
+                                            userInfo:nil repeats:YES] retain];
+    NSLog(@"PTCTL started %@", cmdDir);
+}
+
+/* Reads and runs the command files that are complete. A file is complete when it ends with a newline: the
+ * host writes the newline last, so a half-written file is left for the next tick. */
+- (void)tick:(NSTimer *)t
+{
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *names = [fm contentsOfDirectoryAtPath:cmdDir error:NULL];
+    NSArray *sorted;
+    NSUInteger i;
+
+    if (names == nil) {
+        return;
+    }
+    sorted = [names sortedArrayUsingSelector:@selector(compare:)];
+    for (i = 0; i < [sorted count]; i++) {
+        NSString *name = [sorted objectAtIndex:i];
+        NSString *path;
+        NSData *data;
+        NSString *text;
+
+        if (![name hasSuffix:@".txt"]) {
+            continue;
+        }
+        path = [cmdDir stringByAppendingPathComponent:name];
+        data = [NSData dataWithContentsOfFile:path];
+        if (data == nil) {
+            continue;
+        }
+        text = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
+        if (text == nil || ![text hasSuffix:@"\n"]) {
+            continue;
+        }
+        [fm removeItemAtPath:path error:NULL];
+        [self runLine:text];
+    }
+}
+
+/* Splits the line into words; the rest of the line after the first `count` words is one argument. */
+- (NSArray *)wordsOf:(NSString *)line
+{
+    NSMutableArray *out = [NSMutableArray array];
+    NSArray *parts = [line componentsSeparatedByString:@" "];
+    NSUInteger i;
+
+    for (i = 0; i < [parts count]; i++) {
+        NSString *p = [[parts objectAtIndex:i] stringByTrimmingCharactersInSet:
+                       [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if ([p length] > 0) {
+            [out addObject:p];
+        }
+    }
+    return out;
+}
+
+- (NSString *)restFrom:(NSArray *)words index:(NSUInteger)index
+{
+    NSMutableString *s = [NSMutableString string];
+    NSUInteger i;
+
+    for (i = index; i < [words count]; i++) {
+        if ([s length] > 0) {
+            [s appendString:@" "];
+        }
+        [s appendString:[words objectAtIndex:i]];
+    }
+    return s;
+}
+
+- (UIViewController *)top
+{
+    return [[PTRootController shared] topController];
+}
+
+- (UINavigationController *)nav
+{
+    return [[PTRootController shared] selectedNavigation];
+}
+
+/* The first visible view of a class, searched top-down under view (depth first). */
+- (UIView *)visibleView:(UIView *)view ofClass:(Class)cls
+{
+    NSUInteger i;
+
+    if (view == nil || view.hidden || view.alpha < 0.01) {
+        return nil;
+    }
+    if ([view isKindOfClass:cls]) {
+        return view;
+    }
+    for (i = [view.subviews count]; i > 0; i--) {
+        UIView *found = [self visibleView:[view.subviews objectAtIndex:i - 1] ofClass:cls];
+        if (found != nil) {
+            return found;
+        }
+    }
+    return nil;
+}
+
+- (UIScrollView *)visibleScroll
+{
+    UIViewController *top = [self top];
+    UIView *v = top.isViewLoaded ? top.view : nil;
+    return (UIScrollView *)[self visibleView:v ofClass:[UIScrollView class]];
+}
+
+- (void)shot:(NSString *)name
+{
+    UIWindow *w = [[UIApplication sharedApplication] keyWindow];
+    UIImage *img;
+    NSData *png;
+
+    if (w == nil) {
+        NSLog(@"PTCTL shot failed: no window");
+        return;
+    }
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(320, 480), YES, 1.0);
+    [w.layer renderInContext:UIGraphicsGetCurrentContext()];
+    img = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    png = (img != nil) ? UIImagePNGRepresentation(img) : nil;
+    if (png == nil || ![png writeToFile:[shotDir stringByAppendingPathComponent:
+                                         [name stringByAppendingString:@".png"]] atomically:YES]) {
+        NSLog(@"PTCTL shot failed: %@", name);
+        return;
+    }
+    NSLog(@"PTCTL shot ok %@ %lu bytes", name, (unsigned long)[png length]);
+}
+
+- (NSUInteger)residentKB
+{
+    struct task_basic_info info;
+    mach_msg_type_number_t count = TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_BASIC_INFO, (task_info_t)&info, &count) != KERN_SUCCESS) {
+        return 0;
+    }
+    return (NSUInteger)(info.resident_size / 1024);
+}
+
+- (void)writeState
+{
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    NSMutableArray *stack = [NSMutableArray array];
+    PTAudioPlayer *a = [PTAudioPlayer shared];
+    UINavigationController *nav = [[PTRootController shared] selectedNavigation];
+    UIScrollView *scroll = [self visibleScroll];
+    NSMutableDictionary *audio = [NSMutableDictionary dictionary];
+    NSDictionary *cur = [[PTNowPlaying shared] current];
+    NSUInteger i;
+
+    for (i = 0; nav != nil && i < [nav.viewControllers count]; i++) {
+        [stack addObject:NSStringFromClass([[nav.viewControllers objectAtIndex:i] class])];
+    }
+    [d setObject:[NSNumber numberWithInt:(int)[[PTRootController shared] selectedIndex]] forKey:@"tab"];
+    [d setObject:stack forKey:@"stack"];
+    [d setObject:[NSNumber numberWithInt:(int)a.state] forKey:@"state"];
+    [audio setObject:(a.videoId != nil ? a.videoId : @"") forKey:@"videoId"];
+    [audio setObject:[NSNumber numberWithDouble:a.currentTime] forKey:@"time"];
+    [audio setObject:[NSNumber numberWithDouble:a.duration] forKey:@"duration"];
+    [audio setObject:[NSNumber numberWithDouble:a.bufferedTime] forKey:@"buffered"];
+    [audio setObject:(a.error != nil ? [NSString stringWithFormat:@"%@ %ld", [a.error domain], (long)[a.error code]] : @"")
+              forKey:@"error"];
+    [d setObject:audio forKey:@"audio"];
+    [d setObject:(cur != nil ? cur : [NSDictionary dictionary]) forKey:@"now"];
+    [d setObject:[NSNumber numberWithUnsignedInteger:[self residentKB]] forKey:@"rssKB"];
+    if ([scroll isKindOfClass:[UITableView class]]) {
+        UITableView *t = (UITableView *)scroll;
+        [d setObject:[NSNumber numberWithInt:(int)[t.dataSource tableView:t numberOfRowsInSection:0]] forKey:@"rows"];
+        [d setObject:[NSNumber numberWithFloat:t.contentOffset.y] forKey:@"offset"];
+    }
+    [d setObject:(lastError != nil ? lastError : @"") forKey:@"lastError"];
+    NSData *json = [PTJSON dataWithObject:d];
+    if (json != nil) {
+        [json writeToFile:[shotDir stringByAppendingPathComponent:@"state.json"] atomically:YES];
+    }
+    NSLog(@"PTCTL state tab=%d stack=%@ audio=%d time=%.1f duration=%.1f rss=%luKB", (int)[[PTRootController shared] selectedIndex],
+          [stack componentsJoinedByString:@","], (int)a.state, a.currentTime, a.duration,
+          (unsigned long)[self residentKB]);
+}
+
+- (void)runLine:(NSString *)line
+{
+    NSArray *w = [self wordsOf:line];
+    NSString *cmd;
+    UINavigationController *nav;
+
+    if ([w count] == 0) {
+        return;
+    }
+    cmd = [w objectAtIndex:0];
+    NSLog(@"PTCTL %@", [self restFrom:w index:0]);
+    nav = [self nav];
+
+    if ([cmd isEqualToString:@"shot"] && [w count] > 1) {
+        [self shot:[w objectAtIndex:1]];
+    } else if ([cmd isEqualToString:@"tab"] && [w count] > 1) {
+        NSInteger n = [[w objectAtIndex:1] integerValue];
+        if (n >= 0 && n < 4) {
+            [PTRootController shared].selectedIndex = (NSUInteger)n;
+        }
+    } else if ([cmd isEqualToString:@"open"] && [w count] > 2) {
+        NSString *kind = [w objectAtIndex:1];
+        NSString *arg = [self restFrom:w index:2];
+        UIViewController *from = [self top];
+        if ([kind isEqualToString:@"watch"]) {
+            NSDictionary *e = [PTNowPlaying entryForVideoId:arg title:@"" channel:@"" channelId:@""
+                                                      thumb:[NSString stringWithFormat:@"https://i.ytimg.com/vi/%@/mqdefault.jpg", arg]
+                                                   duration:@""];
+            [PTRouter openWatchEntry:e playlistId:nil from:from];
+        } else if ([kind isEqualToString:@"channel"]) {
+            [PTRouter openChannelId:arg name:nil avatar:nil from:from];
+        } else if ([kind isEqualToString:@"playlist"]) {
+            [PTRouter openPlaylistId:arg title:nil from:from];
+        } else if ([kind isEqualToString:@"search"]) {
+            [PTRootController shared].selectedIndex = 1;
+            id root = [[[PTRootController shared] selectedNavigation].viewControllers objectAtIndex:0];
+            if ([root isKindOfClass:[PTSearchController class]]) {
+                [(PTSearchController *)root submit:arg];
+            }
+        }
+    } else if ([cmd isEqualToString:@"back"]) {
+        if (nav != nil && [nav.viewControllers count] > 1) {
+            [nav popViewControllerAnimated:NO];
+        }
+    } else if ([cmd isEqualToString:@"scroll"] && [w count] > 1) {
+        UIScrollView *s = [self visibleScroll];
+        if (s != nil) {
+            CGFloat dy = (CGFloat)[[w objectAtIndex:1] doubleValue];
+            [s setContentOffset:CGPointMake(s.contentOffset.x, s.contentOffset.y + dy) animated:NO];
+        }
+    } else if ([cmd isEqualToString:@"tap"] && [w count] > 1) {
+        UITableView *t = (UITableView *)[self visibleView:[self top].view ofClass:[UITableView class]];
+        NSInteger row = [[w objectAtIndex:1] integerValue];
+        if (t != nil && row >= 0 && row < [t.dataSource tableView:t numberOfRowsInSection:0]) {
+            NSIndexPath *ip = [NSIndexPath indexPathForRow:(NSUInteger)row inSection:0];
+            [t.delegate tableView:t didSelectRowAtIndexPath:ip];
+        } else {
+            NSLog(@"PTCTL tap: no row %ld", (long)row);
+        }
+    } else if ([cmd isEqualToString:@"play"]) {
+        [[PTAudioPlayer shared] play];
+    } else if ([cmd isEqualToString:@"pause"]) {
+        [[PTAudioPlayer shared] pause];
+    } else if ([cmd isEqualToString:@"seek"] && [w count] > 1) {
+        [[PTAudioPlayer shared] seekToTime:[[w objectAtIndex:1] doubleValue]];
+    } else if ([cmd isEqualToString:@"state"]) {
+        [self writeState];
+    } else {
+        NSLog(@"PTCTL unknown command: %@", cmd);
+        [lastError release];
+        lastError = [[NSString stringWithFormat:@"unknown command %@", cmd] copy];
+    }
+}
+
+@end

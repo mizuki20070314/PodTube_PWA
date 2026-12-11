@@ -31,6 +31,13 @@
 /* YES when the provisioning file exists. */
 @property (nonatomic, readonly, assign) BOOL provisioned;
 
+/* YES when the provisioning file sets the server, or the access key. The app then shows them read-only. */
+@property (nonatomic, readonly, assign) BOOL serverProvisioned;
+@property (nonatomic, readonly, assign) BOOL keyProvisioned;
+
+/* YES when the provisioning file says debug (true): PTDebugControl runs (see docs/UI.md). */
+@property (nonatomic, readonly, assign) BOOL debugControl;
+
 /* YES when the provisioning file says selftest, or the hidden default PTSelfTestOnLaunch is set. */
 @property (nonatomic, readonly, assign) BOOL selfTestOnLaunch;
 

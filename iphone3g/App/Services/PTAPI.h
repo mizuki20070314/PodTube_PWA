@@ -69,4 +69,10 @@ NSString *PTURLEncodeComponent(NSString *text);
  */
 - (PTNetToken *)playVideoId:(NSString *)videoId done:(PTAPIDictionaryBlock)done;
 
+/*
+ * resolve (GET): the channel id ("id") of a youtube.com channel URL (@handle, /c/, /user/ or /channel/).
+ * url must start with https://www.youtube.com/ (the server checks it).
+ */
+- (PTNetToken *)resolveURL:(NSString *)url done:(PTAPIDictionaryBlock)done;
+
 @end

@@ -17,6 +17,7 @@
 @implementation PTSettings {
     BOOL provisionedFlag;
     BOOL provSelfTest;
+    BOOL provDebug;
     NSString *provServer;
     NSString *provKey;
 }
@@ -59,6 +60,7 @@
     [provKey release];
     provKey = nil;
     provSelfTest = NO;
+    provDebug = NO;
     provisionedFlag = [plist isKindOfClass:[NSDictionary class]];
     if (!provisionedFlag) {
         return;
@@ -81,7 +83,30 @@
                            [NSCharacterSet whitespaceAndNewlineCharacterSet]];
             provSelfTest = [v isEqualToString:@"1"] || [v isEqualToString:@"true"] || [v isEqualToString:@"yes"];
         }
+        id dbg = [plist objectForKey:@"debug"];
+        if ([dbg isKindOfClass:[NSNumber class]]) {
+            provDebug = [(NSNumber *)dbg boolValue];
+        } else if ([dbg isKindOfClass:[NSString class]]) {
+            NSString *v = [[(NSString *)dbg lowercaseString] stringByTrimmingCharactersInSet:
+                           [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            provDebug = [v isEqualToString:@"1"] || [v isEqualToString:@"true"] || [v isEqualToString:@"yes"];
+        }
     }
+}
+
+- (BOOL)serverProvisioned
+{
+    return provServer != nil;
+}
+
+- (BOOL)keyProvisioned
+{
+    return provKey != nil;
+}
+
+- (BOOL)debugControl
+{
+    return provDebug;
 }
 
 /* Keeps https URLs with a trailing slash; anything else gives the default. */

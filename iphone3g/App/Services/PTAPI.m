@@ -377,4 +377,15 @@ static NSString *PTNumberString(NSInteger value)
     }];
 }
 
+- (PTNetToken *)resolveURL:(NSString *)url done:(PTAPIDictionaryBlock)done
+{
+    PTAPIDictionaryBlock callback = [[done copy] autorelease];
+    NSDictionary *q = [NSDictionary dictionaryWithObject:(url ? url : @"") forKey:@"url"];
+    return [self callMethod:@"GET" route:@"resolve" query:q body:nil done:^(id json, NSError *error) {
+        if (callback) {
+            callback(PTAsDict(json), error);
+        }
+    }];
+}
+
 @end
