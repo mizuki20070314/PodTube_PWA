@@ -338,11 +338,7 @@
             return;
         }
         blockSelf->loadingFirst = NO;
-        if (blockSelf->refreshing) {
-            blockSelf->refreshing = NO;
-            [blockSelf->pullHeader setState:PTPullIdle];
-            [blockSelf applyInsets];
-        }
+        [blockSelf endRefresh];
         if (error != nil) {
             [blockSelf->firstError release];
             blockSelf->firstError = [error retain];
@@ -476,6 +472,10 @@
     [UIView setAnimationDuration:0.25];
     [self applyInsets];
     [UIView commitAnimations];
+    /* the header's space is gone: a list left above its top goes back to the top */
+    if (table != nil && !table.dragging && table.contentOffset.y < 0) {
+        [table setContentOffset:CGPointMake(0, -table.contentInset.top) animated:YES];
+    }
 }
 
 /* ---- images ---- */
