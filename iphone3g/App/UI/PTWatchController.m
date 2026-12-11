@@ -607,6 +607,12 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
         PTFeed *rel = [PTFeed feedWithDictionary:[info pt_dict:@"related"]];
         [[PTNowPlaying shared] setUpNext:[rel allVideos]];
     }
+    /* a video opened from a link had no title in its history entry: the entry is updated (its position is kept) */
+    if ([videoId length] > 0 && [titleText length] > 0) {
+        [[PTLibrary shared] recordPlayback:[PTNowPlaying entryForVideoId:videoId title:titleText channel:channelName
+                                                               channelId:channelId thumb:[entry pt_string:@"thumb"]
+                                                                duration:[entry pt_string:@"duration"]]];
+    }
     [self refreshLabels];
 }
 
