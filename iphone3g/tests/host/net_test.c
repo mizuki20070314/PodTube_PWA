@@ -1166,8 +1166,10 @@ static void test_hls_live(const char *api_base, const char *key_file)
             fail("hls/live-segment", "cannot resolve segment %lu", (unsigned long)i);
             break;
         }
-        /* The relay answers a segment with 404 now and then (seen once in about ten runs): the
-         * app retries too. Every failed attempt is reported, so the flakiness stays visible. */
+        /* The relay answers a segment with 404 now and then (2 of about 30 sessions so far; the
+         * cause is not known). After a 404 the client reads the media playlist again, which makes the
+         * relay rewrite its copy, and then asks for the segment again (the app does the same). Every
+         * failed attempt is reported with the relay's answer, so the flakiness stays visible. */
         for (attempt = 1; attempt <= 3; attempt++) {
             pt_http_response_free(&resp);
             memset(&resp, 0, sizeof resp);
@@ -1176,7 +1178,15 @@ static void test_hls_live(const char *api_base, const char *key_file)
             if (rc == PT_HTTP_OK && status == 200 && resp.body != NULL) {
                 break;
             }
-            say("INFO", "hls/live-segment", "segment %lu attempt %d: rc=%d status=%d", (unsigned long)i, attempt, rc, status);
+            say("INFO", "hls/live-segment", "segment %lu attempt %d: rc=%d status=%d answer=%.*s", (unsigned long)i,
+                attempt, rc, status, (int)(resp.body && resp.body_len < 120 ? resp.body_len : 120),
+                resp.body ? (const char *)resp.body : "");
+            if (status == 404) {
+                pt_http_response_free(&resp);
+                memset(&resp, 0, sizeof resp);
+                rc = live_get(c, media_url, NULL, 0, &resp);
+                say("INFO", "hls/live-segment", "media playlist read again: rc=%d status=%d", rc, resp.head.status);
+            }
         }
         if (rc != PT_HTTP_OK || status != 200 || resp.body == NULL) {
             fail("hls/live-segment", "segment %lu: no 200 in 3 attempts (rc=%d status=%d)", (unsigned long)i, rc, status);

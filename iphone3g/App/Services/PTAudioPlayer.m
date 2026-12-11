@@ -130,7 +130,12 @@ static id PTSegmentTask(PTNetSession *session, NSString *url, NSError **error)
     }
     if (r.status != 200 || [r.body length] == 0) {
         if (error) {
-            *error = PTMakeError(PTErrorServer, [NSString stringWithFormat:@"the audio segment answered HTTP %d", r.status]);
+            if (r.status == 404 || r.status == 410) {
+                *error = PTMakeError(PTErrorNotFound,
+                                     [NSString stringWithFormat:@"the audio segment is not there (HTTP %d)", r.status]);
+            } else {
+                *error = PTMakeError(PTErrorServer, [NSString stringWithFormat:@"the audio segment answered HTTP %d", r.status]);
+            }
         }
         return nil;
     }
@@ -169,6 +174,7 @@ static id PTSegmentTask(PTNetSession *session, NSString *url, NSError **error)
 - (void)routeLostDevice;
 - (void)pumpDeferred;
 - (void)tick:(NSTimer *)t;
+- (void)refetchPlaylistAndRetry:(NSUInteger)gen;
 
 /* loading */
 - (void)playInfoLoaded:(NSDictionary *)info error:(NSError *)err generation:(NSUInteger)gen;
@@ -262,6 +268,7 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
     NSMutableArray *segmentStarts;      /* NSNumber, seconds from the start of the track */
     NSMutableArray *segmentDurations;   /* NSNumber, seconds */
     NSMutableArray *segmentData;        /* NSData while held, NSNull otherwise */
+    NSString *playlistURL;              /* the media playlist the segments came from */
 
     /* download and parse */
     NSUInteger nextFetch;           /* first segment not downloaded yet */
@@ -333,6 +340,7 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
     [segmentStarts release];
     [segmentDurations release];
     [segmentData release];
+    [playlistURL release];
     [pendingBytes release];
     [pendingDescs release];
     [super dealloc];
@@ -633,6 +641,8 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
     }
     pt_hls_playlist_free(&p);
     duration = t;
+    [playlistURL release];
+    playlistURL = [mediaURL copy];
     NSLog(@"PTAUDIO playlist segments=%lu duration=%.1f", (unsigned long)n, duration);
     [self beginAtTime:0];
 }
@@ -1041,7 +1051,11 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
         if (fetchRetries < PT_AUDIO_SEGMENT_RETRIES) {
             fetchRetries++;
             NSLog(@"PTAUDIO segment %lu failed, retry %lu", (unsigned long)index, (unsigned long)fetchRetries);
-            [self performSelector:@selector(scheduleDownloads) withObject:nil afterDelay:1.0];
+            if ([err code] == PTErrorNotFound && playlistURL != nil) {
+                [self refetchPlaylistAndRetry:gen];      /* the relay's copy may be stale: ask again */
+            } else {
+                [self performSelector:@selector(scheduleDownloads) withObject:nil afterDelay:1.0];
+            }
             return;
         }
         [self failWithError:err];
@@ -1053,6 +1067,29 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
     }
     nextFetch = index + 1;
     [self pump];
+}
+
+/* A segment came back 404: read the media playlist again (the relay rewrites its copy when asked), then
+ * the segment is requested again by scheduleDownloads. The re-read takes the download slot, so no
+ * second download can start meanwhile. */
+- (void)refetchPlaylistAndRetry:(NSUInteger)gen
+{
+    NSString *url = [playlistURL copy];
+
+    fetchToken = [[[PTNet shared] runOnLane:PTNetLaneMedia
+                                       task:^id(PTNetSession *session, NSError **taskError) {
+        return PTPlaylistTask(session, url, taskError);
+    }
+                                       done:^(id result, NSError *err) {
+        if (gen != generation) {
+            return;
+        }
+        [fetchToken release];
+        fetchToken = nil;
+        NSLog(@"PTAUDIO media playlist read again: %@", (err != nil) ? [err localizedDescription] : @"ok");
+        [self scheduleDownloads];
+    }] retain];
+    [url release];
 }
 
 - (NSTimeInterval)downloadedEnd
@@ -1111,6 +1148,8 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
 
 - (void)clearPlaylist
 {
+    [playlistURL release];
+    playlistURL = nil;
     [segmentURLs removeAllObjects];
     [segmentStarts removeAllObjects];
     [segmentDurations removeAllObjects];
