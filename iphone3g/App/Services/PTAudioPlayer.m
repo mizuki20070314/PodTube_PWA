@@ -21,6 +21,7 @@
 #import "Core/pt_hls.h"
 #import "PTAPI.h"
 #import "PTErrors.h"
+#import "PTJSON.h"
 #import "PTNet.h"
 #import "PTSettings.h"
 
@@ -522,8 +523,8 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
                      PTURLEncodeComponent([[PTSettings shared] language])];
 
     [[PTNet shared] runOnLane:PTNetLaneMedia
-                         task:^id(PTNetSession *session, NSError **error) {
-        return PTPlaylistTask(session, url, error);
+                         task:^id(PTNetSession *session, NSError **taskError) {
+        return PTPlaylistTask(session, url, taskError);
     }
                          done:^(id result, NSError *err) {
         if (gen != generation) {
@@ -578,8 +579,8 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
 - (void)loadMediaURL:(NSString *)url generation:(NSUInteger)gen
 {
     [[PTNet shared] runOnLane:PTNetLaneMedia
-                         task:^id(PTNetSession *session, NSError **error) {
-        return PTPlaylistTask(session, url, error);
+                         task:^id(PTNetSession *session, NSError **taskError) {
+        return PTPlaylistTask(session, url, taskError);
     }
                          done:^(id result, NSError *err) {
         if (gen != generation) {
@@ -1021,8 +1022,8 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
     url = [segmentURLs objectAtIndex:index];
     gen = generation;
     fetchToken = [[[PTNet shared] runOnLane:PTNetLaneMedia
-                                       task:^id(PTNetSession *session, NSError **error) {
-        return PTSegmentTask(session, url, error);
+                                       task:^id(PTNetSession *session, NSError **taskError) {
+        return PTSegmentTask(session, url, taskError);
     }
                                        done:^(id result, NSError *err) {
         [self segmentArrived:result error:err index:index generation:gen];

@@ -135,6 +135,10 @@ static BOOL PTAppendNumber(NSMutableData *out, NSNumber *n)
     }
     {
         const char *t = [n objCType];
+        if (t != NULL && t[0] == 'c' && t[1] == '\0') {         /* a BOOL made by numberWithBool: */
+            PTAppendText(out, [n boolValue] ? "true" : "false");
+            return YES;
+        }
         if (t != NULL && (t[0] == 'f' || t[0] == 'd')) {
             double d = [n doubleValue];
             if (isnan(d) || isinf(d)) {
