@@ -21,7 +21,11 @@ concurrency:
 
 env:
   # Bump TOOLCHAIN_REV to rebuild the cached toolchain without changing any pin.
-  TOOLCHAIN_REV: "1"
+  TOOLCHAIN_REV: "2"
+  # libdispatch + BlocksRuntime (Ubuntu 24.04 has no libdispatch-dev package).
+  LIBDISPATCH_REPO: "https://github.com/tpoechtrager/apple-libdispatch.git"
+  LIBDISPATCH_BRANCH: "main"
+  LIBDISPATCH_SHA: "75d416fbffb9ef05e94559d193917ffb007c6f0d"
   # cctools-port: ld64-957.1 (the branch whose ld64 emits LC_UNIXTHREAD below iOS 6).
   CCTOOLS_PORT_REPO: "https://github.com/tpoechtrager/cctools-port.git"
   CCTOOLS_PORT_BRANCH: "1035.1.102-ld64-957.1"
@@ -48,16 +52,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-18 libdispatch-dev libblocksruntime-dev uuid-dev zlib1g-dev \
-            make g++ zip unzip curl ca-certificates python3
+            clang-18 cmake ninja-build libbsd-dev uuid-dev zlib1g-dev \
+            make g++ zip unzip curl ca-certificates python3 git
           clang-18 --version | head -1
+          cmake --version | head -1
 
       - name: Restore toolchain cache
         id: toolchain-cache
         uses: actions/cache/restore@v4
         with:
           path: ~/pt-cache/toolchain
-          key: pt-toolchain-r${{ env.TOOLCHAIN_REV }}-cctools-${{ env.CCTOOLS_PORT_SHA }}-ldid-${{ env.LDID_SHA256 }}
+          key: pt-toolchain-r${{ env.TOOLCHAIN_REV }}-libdispatch-${{ env.LIBDISPATCH_SHA }}-cctools-${{ env.CCTOOLS_PORT_SHA }}-ldid-${{ env.LDID_SHA256 }}
 
       - name: Build toolchain on a cache miss; verify pins either way
         run: bash iphone3g/tools/build-toolchain.sh "$HOME/pt-cache/toolchain"
