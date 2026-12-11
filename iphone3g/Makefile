@@ -50,8 +50,10 @@ LDFLAGS_ALL := -arch armv6 -syslibroot $(SDK) -ios_version_min $(MIN_IOS) -heade
 LIBS        := $(addprefix -framework ,$(FRAMEWORKS)) -lobjc -lSystem -lgcc_s.1 -lz
 CRT1        := $(SDK)/usr/lib/crt1.3.1.o
 
-.PHONY: all clean
-all: $(IPA) $(REPORT)
+LINKTEST := $(OUT)/linktest/DivTest
+
+.PHONY: all clean linktest
+all: linktest $(IPA) $(REPORT)
 
 $(OUT)/obj/%.m.o: %.m
 	@mkdir -p $(dir $@)
@@ -90,6 +92,19 @@ $(IPA): $(APPDIR)/$(APP) $(APPDIR)/Info.plist $(APPDIR)/Icon.png $(APPDIR)/PkgIn
 $(REPORT): $(APPDIR)/$(APP)
 	$(PYTHON) tools/macho_tool.py report --binary $(APPDIR)/$(APP) --tools $(TOOLDIR) \
 		--ld $(PT_LD) --ldid $(PT_LDID) --clang $(CLANG) --out $@
+
+# armv6 has no integer divide: the libgcc helpers must bind to libgcc_s.1.dylib.
+linktest: $(LINKTEST)
+	@n=$$($(PYTHON) tools/macho_tool.py dump $(LINKTEST) | grep -cE '^  ___u?(div|mod)(si|di)3 +<- /usr/lib/libgcc_s\.1\.dylib$$' || true); \
+	if [ "$$n" -eq 8 ]; then echo "linktest: 8 of 8 division helpers bind to libgcc_s.1.dylib"; \
+	else echo "linktest: only $$n of 8 division helpers bind to libgcc_s.1.dylib" >&2; exit 1; fi
+
+$(OUT)/linktest/div.c.o: tools/linktest/div.c
+	@mkdir -p $(dir $@)
+	$(CLANG) $(CFLAGS_ALL) -c $< -o $@
+
+$(LINKTEST): $(OUT)/linktest/div.c.o
+	$(PT_LD) $(LDFLAGS_ALL) -o $@ $(CRT1) $< $(LIBS)
 
 clean:
 	rm -rf $(OUT)
