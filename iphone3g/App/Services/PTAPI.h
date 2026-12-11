@@ -1,0 +1,72 @@
+/*
+ * PTAPI -- typed calls to the PodTube server (api.cgi). MRC, iOS 4.2.
+ *
+ * Every method returns the token that cancels the request, and calls done on the main thread
+ * (never after a cancel). Errors are NSError in PTErrorDomain: PTErrorKey (access key missing
+ * or wrong), PTErrorBotcheck (HTTP 429), PTErrorServer (the server's {"error":{...}} with
+ * PTServerCodeKey), PTErrorNotFound, PTErrorClock / PTErrorTLS / PTErrorNetwork (transport).
+ *
+ * Feeds come back as PTFeed; single objects as NSDictionary, with the keys of the server's
+ * answer (see srv/podtube/api.py). The "_visitor" the server sends is kept in PTSettings.
+ */
+#import <Foundation/Foundation.h>
+
+#import "PTModels.h"
+#import "PTNet.h"
+
+typedef void (^PTAPIDictionaryBlock)(NSDictionary *result, NSError *error);
+typedef void (^PTAPIFeedBlock)(PTFeed *feed, NSError *error);
+typedef void (^PTAPIArrayBlock)(NSArray *result, NSError *error);
+
+/* Percent-encodes UTF-8 text for a query string (unreserved characters are kept). */
+NSString *PTURLEncodeComponent(NSString *text);
+
+@interface PTAPI : NSObject
+
++ (PTAPI *)shared;
+
+/* init: the visitor id and the server version. */
+- (PTNetToken *)initializeWithDone:(PTAPIDictionaryBlock)done;
+
+/* home (POST): seen is a list of video ids to move to the back; fresh asks for a new visitor. */
+- (PTNetToken *)homeSeen:(NSArray *)seenVideoIds fresh:(BOOL)fresh done:(PTAPIFeedBlock)done;
+
+/* continuation (POST): the next page of a feed. endpoint is the feed's "endpoint" ("browse" or "tv"). */
+- (PTNetToken *)continuation:(NSString *)token endpoint:(NSString *)endpoint done:(PTAPIFeedBlock)done;
+
+/*
+ * search (GET). filters may be nil; keys: sort (0 relevance, 1 rating, 2 upload date, 3 views),
+ * date (0 any, 1 hour, 2 today, 3 week, 4 month, 5 year), kind (0 any, 1 video, 2 channel,
+ * 3 playlist, 4 movie), duration (0 any, 1 short, 2 long, 3 medium), and the booleans live, hd,
+ * subtitles, fourK.
+ */
+- (PTNetToken *)searchQuery:(NSString *)query filters:(NSDictionary *)filters done:(PTAPIFeedBlock)done;
+
+/* suggest (GET): completions of a search text, as NSString objects. */
+- (PTNetToken *)suggestionsFor:(NSString *)query done:(PTAPIArrayBlock)done;
+
+/* watch (GET): the watch page of a video (related, comments token, playlist queue). playlistId may be nil. */
+- (PTNetToken *)watchVideo:(NSString *)videoId playlist:(NSString *)playlistId done:(PTAPIDictionaryBlock)done;
+
+/* comments (POST): the first page of comments, from the watch result's commentsToken. */
+- (PTNetToken *)commentsToken:(NSString *)token done:(PTAPIDictionaryBlock)done;
+
+/* replies (POST): first=YES with a comment's repliesToken, else the continuation of the page before. */
+- (PTNetToken *)repliesToken:(NSString *)token first:(BOOL)first done:(PTAPIDictionaryBlock)done;
+
+/* channel (GET): header and first page. */
+- (PTNetToken *)channelId:(NSString *)channelId done:(PTAPIDictionaryBlock)done;
+
+/* channeltab (GET): one tab of a channel (params from the channel's tabs). Result is a feed page. */
+- (PTNetToken *)channelTab:(NSString *)channelId params:(NSString *)params done:(PTAPIFeedBlock)done;
+
+/* playlist (GET): title, owner, first page. */
+- (PTNetToken *)playlistId:(NSString *)playlistId done:(PTAPIDictionaryBlock)done;
+
+/*
+ * play (GET): resolves a video and opens a media session. The result has "sid" (the session
+ * id of the HLS relay), "title", "duration" (seconds), "hls" (YES when HLS is available), ...
+ */
+- (PTNetToken *)playVideoId:(NSString *)videoId done:(PTAPIDictionaryBlock)done;
+
+@end

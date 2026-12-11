@@ -5,6 +5,8 @@
 
 #import "PTAppDelegate.h"
 #import "UI/PTRootViewController.h"
+#import "Services/PTSelfTest.h"
+#import "Services/PTSettings.h"
 
 @implementation PTAppDelegate
 
@@ -25,6 +27,12 @@
 
     self.window.rootViewController = self.navigationController;
     [self.window makeKeyAndVisible];
+
+    /* Reads the provisioning file (server, key, selftest) before anything else uses the settings. */
+    NSLog(@"PTAPP launch %@", [[PTSettings shared] summary]);
+    if ([[PTSettings shared] selfTestOnLaunch]) {
+        [[PTSelfTest shared] start];
+    }
 }
 
 - (void)dealloc

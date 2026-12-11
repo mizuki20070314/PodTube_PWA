@@ -1,0 +1,45 @@
+/*
+ * PTSettings -- server address, access key, language, visitor id (MRC, iOS 4.2).
+ *
+ * Precedence: the provisioning file /var/mobile/Library/com.podtube.iphone3g/config.plist
+ * (keys: server, key, selftest; the dev tool writes it with `dataput`) when it exists, then
+ * NSUserDefaults, then the built-in default. The file is read at launch (and by -reload).
+ * Setters write NSUserDefaults only. The access key is never logged: use -summary.
+ */
+#import <Foundation/Foundation.h>
+
+@interface PTSettings : NSObject
+
++ (PTSettings *)shared;
+
+/* Base of the API. Always ends with "/" and is https (TLS is mandatory). */
+@property (nonatomic, copy) NSString *serverURL;
+
+/* The access key (X-PT-Key). nil when none is set. */
+@property (nonatomic, copy) NSString *accessKey;
+
+/* Language and region sent with each request (X-PT-Hl, X-PT-Gl). Defaults ja / JP. */
+@property (nonatomic, copy) NSString *language;
+@property (nonatomic, copy) NSString *region;
+
+/* The anonymous visitor id (X-PT-Visitor). The server sends a new one as "_visitor". */
+@property (nonatomic, copy) NSString *visitorId;
+
+/* The tallest video the app asks for (video phase). Default 360. */
+@property (nonatomic, assign) NSInteger maxHeight;
+
+/* YES when the provisioning file exists. */
+@property (nonatomic, readonly, assign) BOOL provisioned;
+
+/* YES when the provisioning file says selftest, or the hidden default PTSelfTestOnLaunch is set. */
+@property (nonatomic, readonly, assign) BOOL selfTestOnLaunch;
+
+@property (nonatomic, readonly, copy) NSString *provisioningPath;
+
+/* Re-reads the provisioning file. */
+- (void)reload;
+
+/* One line for the log. Never contains the access key, only whether one is set. */
+- (NSString *)summary;
+
+@end

@@ -44,7 +44,7 @@ OBJC_FLAGS   := -fno-objc-arc
 
 # Link with cctools-port's ld64 directly (no driver): crt1.3.1.o gives the
 # LC_UNIXTHREAD entry that iOS < 6 expects. -lgcc_s.1 provides __udivsi3 & co.
-FRAMEWORKS := Foundation UIKit CoreGraphics QuartzCore MediaPlayer AudioToolbox SystemConfiguration CFNetwork
+FRAMEWORKS := Foundation CoreFoundation UIKit CoreGraphics QuartzCore MediaPlayer AudioToolbox SystemConfiguration CFNetwork
 LDFLAGS_ALL := -arch armv6 -syslibroot $(SDK) -ios_version_min $(MIN_IOS) -headerpad 0x1000 \
                -L$(SDK)/usr/lib -F$(SDK)/System/Library/Frameworks
 LIBS        := $(addprefix -framework ,$(FRAMEWORKS)) -lobjc -lSystem -lgcc_s.1 -lz

@@ -206,3 +206,67 @@ Behaviour the Objective-C layer must know:
 - Verified on the PC: the 64-bit and forced 32-bit (`-Variant 32`) builds both pass; the BSD socket branch
   and the ILP32 build compile with `-Werror` against stub headers. Gzip has only been compile-checked
   (this PC has no zlib). Run the host test on the device once it is up.
+
+## Services (ObjC)
+
+The service layer lives in `App/Services/` (Objective-C, MRC, iOS 4.2 APIs only) on top of the C core. C
+helpers for playlists live in `App/Core/pt_hls.c` (host-tested). Public headers are the contract for the UI
+author; nothing in the UI calls the C core directly.
+
+| Header | Role |
+|---|---|
+| `PTErrors.h` | `PTErrorDomain`; codes `PTErrorNetwork`, `PTErrorClock` (device clock wrong), `PTErrorTLS`, `PTErrorProtocol`, `PTErrorKey` (401/403, `locked`), `PTErrorBotcheck` (429), `PTErrorServer` (the server's `{"error":{...}}`, code in `PTServerCodeKey`), `PTErrorNotFound` (404/410), `PTErrorCancelled`, `PTErrorInternal`, `PTErrorPlayback` |
+| `PTJSON.h` | `+objectWithData:error:` (pt_json tree to Foundation), `+dataWithObject:` (encoder: escapes, `\uXXXX` for non-ASCII); `pt_string:`, `pt_dict:`, `pt_array:`, `pt_int:`, `pt_double:`, `pt_bool:` on NSDictionary and `pt_dictAt:`, `pt_stringAt:` on NSArray (nil / 0 on a type mismatch) |
+| `PTNet.h` | `+[PTNet shared]`, `-runOnLane:task:done:` returns a `PTNetToken` (`cancel`). A `PTNetTask` runs on the lane thread with a `PTNetSession` (`fetchMethod:url:headers:body:timeout:maxBytes:`, `isCancelled`); `PTNetDone` runs on the main thread, never after a cancel. `PTNetResponse`: status, headers (lower-case), body, error, elapsed |
+| `PTSettings.h` | `serverURL` (https, trailing `/`), `accessKey`, `language` (ja), `region` (JP), `visitorId`, `maxHeight`; `selfTestOnLaunch`; `reload`; `summary` (never the key) |
+| `PTModels.h` | `PTVideo` (videoId, title, channelName, channelId, channelAvatar, thumbnail, duration, views, published, isLive, isUpcoming, isShort), `PTChannelRef`, `PTPlaylistRef`, `PTFeedItem`, `PTFeed` (items, sections, continuation, endpoint; `allVideos`) |
+| `PTAPI.h` | `+[PTAPI shared]`: `initializeWithDone:`, `homeSeen:fresh:`, `continuation:endpoint:`, `searchQuery:filters:`, `suggestionsFor:`, `watchVideo:playlist:`, `commentsToken:`, `repliesToken:first:`, `channelId:`, `channelTab:params:`, `playlistId:`, `playVideoId:`. Each returns a `PTNetToken`; done on the main thread. `PTURLEncodeComponent()` |
+| `PTImageCache.h` | `imageForURL:size:done:` (token; cache hits call done before returning), `cachedImageForURL:size:`, `purgeMemory`, `clearDisk` |
+| `PTAudioPlayer.h` | `+shared`, `playVideoId:`, `play`, `pause`, `togglePlayPause`, `stop`, `seekToTime:`; `state` (`PTAudioState`), `currentTime`, `duration`, `bufferedTime`, `title`, `error`. Notifications `PTAudioPlayerStateChangedNotification`, `PTAudioPlayerTimeNotification` (2 Hz), `PTAudioPlayerDidFinishNotification` |
+| `PTSelfTest.h` | `+shared`, `start`, `running`, `delegate` (not retained). Steps: init, home, search (猫), watch, audio |
+
+Threads and memory budget:
+- Main thread: all public calls, the state machine of the audio player, the AudioQueue callbacks (they are
+  delivered on the main run loop), and every done block.
+- Three PTNet lanes, one thread each, one `pt_http_client` each (the C client is not thread-safe): API (JSON;
+  the parse runs on the lane), image (disk read, fetch, decode), media (playlists and segments). One job at a
+  time per lane, in order.
+- Budget (128 MB device, about 30–40 MB per app): TLS and I/O per lane about 0.3 MB at most; a home feed JSON
+  of about 1 MB peaks near 3–5 MB while its tree is built, then it is freed; decoded thumbnails LRU 3 MB
+  (120×68 is 33 KB each); thumbnails on disk capped at 20 MB (`Library/Caches/com.podtube.iphone3g/img`);
+  audio: 3 AudioQueue buffers of 16 KB, at most 3 segments ahead of the parser (each about 80–120 KB), an 8 KB
+  parse chunk, and downloads kept about 25 s ahead of the play position.
+
+Decisions taken while building it (checked against the live server, 2026-12-11):
+- Audio rendition: the master is requested with `maxh=360`, not 144. At 144 only the HE-AAC group
+  (`mp4a.40.5`, group 233) is offered for that video; at 360 the AAC-LC group (`mp4a.40.2`, group 234) is
+  listed too, and `pt_hls_pick_audio` prefers it (falls back to any group). The LC segments were checked in
+  the host test: ID3v2 of 73 bytes, then ADTS profile LC at 44.1 kHz, the frame chain ends exactly at the end.
+- The relay answered a segment with 404 once in about twenty segment requests so far (the next request for
+  the same segment succeeded; the cause is not known). `PTAudioPlayer` retries a segment twice; the host
+  test retries three times and logs each failed try.
+- Images: `i.ytimg.com` is fetched directly over TLS (`mqdefault.jpg`, `hqdefault.jpg` above 320 px, never
+  WebP); other hosts go through the keyless relay `api.cgi/img?u=`.
+- Position: the wall clock while playing plus the start offset, not the decoder's sample count. The HE-AAC
+  group's ADTS headers say 22.05 kHz (the core rate, the output is 44.1 kHz with SBR), so a clock derived from
+  the stream's sample rate would run at half speed for that rendition.
+- Provisioning: `/var/mobile/Library/com.podtube.iphone3g/config.plist` (`server`, `key`, `selftest`) overrides
+  NSUserDefaults for the server and the key. It is written with `dev.py dataput`.
+- The host test takes the access key from a file named by `PODTUBE_API_KEY_FILE` (or `build.ps1 -ApiKeyFile`).
+  It reads the file itself and never prints it. Without it the live checks are SKIP.
+
+Risks on iOS 4.2.1 / armv6 (not testable on the PC; the device self-test is the test):
+- AudioFileStream with ADTS across segment boundaries: each segment's ID3 is stripped, but the frames of one
+  track are fed to one stream. If the stream rejects a boundary, playback fails with "decoder error" (see
+  `PTAUDIO` lines).
+- AudioQueue with implicit HE-AAC in ADTS (not used by default, but the fallback can pick it).
+- `objc_setProperty` is imported (copy and retain setters). It is in the 4.3 SDK's libobjc; it must be in the 4.2.1 runtime too.
+- Background audio needs `UIBackgroundModes = audio` (set) and the MediaPlayback session (set). Not verified on the device.
+- No MPNowPlayingInfoCenter (iOS 5). Remote-control events are for the UI to wire (`togglePlayPause`).
+- Blocks use the libSystem runtime (no libdispatch calls are made by these services).
+
+Verification so far:
+- Host test (`tests/host/build.ps1`, live key): 58 passed, 0 failed, 0 skipped, for both `-Variant 64` and `-Variant 32`.
+  The HLS checks: play (HLS available), master (group 234, AAC-LC), media (38 segments, 213 s, no MAP, no key), two segments (ID3 73 bytes, ADTS to the end).
+- The Objective-C layer has not run on a device yet. Device run: `python -I tools\dev.py syslog --grep PTSELFTEST`
+  after installing and provisioning `config.plist`.

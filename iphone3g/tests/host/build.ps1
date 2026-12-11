@@ -16,6 +16,12 @@
   powershell -ExecutionPolicy Bypass -File tests\host\build.ps1
   powershell -ExecutionPolicy Bypass -File tests\host\build.ps1 -Variant 32
 
+.PARAMETER ApiKeyFile
+  File with the PodTube access key (one line). Enables the live HLS checks against the
+  server (play, master, audio playlist, two segments). Defaults to $env:PODTUBE_API_KEY_FILE.
+  The test program reads the file itself; the key is never printed, copied or stored here.
+  Without a key file those checks are reported as SKIP.
+
 .NOTES
   Exit code: the number of failed checks from net_test (0 = all passed or skipped), or
   a non-zero compiler exit code if the build failed.
@@ -24,7 +30,8 @@
 param(
     [ValidateSet('64', '32')]
     [string]$Variant = '64',
-    [switch]$BuildOnly
+    [switch]$BuildOnly,
+    [string]$ApiKeyFile = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -82,6 +89,7 @@ $ours = @(
     @{ src = (Join-Path $core 'pt_tls.c') },
     @{ src = (Join-Path $core 'pt_http.c') },
     @{ src = (Join-Path $core 'pt_json.c') },
+    @{ src = (Join-Path $core 'pt_hls.c') },
     @{ src = (Join-Path $core 'pt_trust_anchors.c') },
     @{ src = (Join-Path $here 'net_test.c') }
 )
@@ -147,6 +155,16 @@ try {
         $testArgs = @('--local-tls', '8443', '8444')
     } else {
         Write-Host 'openssl not found: the local certificate tests will be skipped.'
+    }
+
+    # The live HLS checks need the access key; the program reads the file itself.
+    $keyFile = if ($ApiKeyFile) { $ApiKeyFile } else { $env:PODTUBE_API_KEY_FILE }
+    if ($keyFile) {
+        if (Test-Path -LiteralPath $keyFile -PathType Leaf) {
+            $testArgs += @('--api-key-file', $keyFile)
+        } else {
+            Write-Host 'The access key file given for the live checks does not exist: they will be skipped.'
+        }
     }
 
     # 5. Run. Output is shown and saved.
