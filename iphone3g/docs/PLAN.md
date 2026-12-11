@@ -20,8 +20,8 @@ This file is the shared source of truth for everyone working on the port. Read i
 1. **Backend = the PodTube PWA server** (`api.cgi`), not YouTube directly.
    Default base URL `https://my-dev.sakura.ne.jp/podtube/api.cgi/`. Requests carry the access key in the
    `X-PT-Key` header. The key is entered by the user in Settings (never hard-coded, never committed).
-   Server source (read-only reference): `C:\Users\Mizuki\podtube-pwa\pwa\srv\podtube\` (`api.py` routes,
-   `hls.py` media relay, `parsers.py` JSON shapes). The M17 Lua client in `C:\Users\Mizuki\podtube-pwa\pwa\m17\`
+   Server source (read-only reference): `srv/podtube/` in this repository (`api.py` routes,
+   `hls.py` media relay, `parsers.py` JSON shapes). The M17 Lua client in `m17/` (same repository)
    is another thin client of the same API — use it as a worked example of the API contract.
 2. **TLS is mandatory and lives in the app.** The server only accepts TLS 1.2/1.3 (measured: TLS 1.0/1.1 rejected;
    `ECDHE-RSA-AES128-GCM-SHA256` and `ECDHE-RSA-AES256-GCM-SHA384` accepted; cert `*.sakura.ne.jp` issued by
