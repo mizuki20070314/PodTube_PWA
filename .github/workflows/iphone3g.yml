@@ -38,6 +38,8 @@ env:
   SDK_ARCHIVE_URL: "https://codeload.github.com/EachAndOther/Legacy-iOS-SDKs/zip/f188cd4e635c290c8a041ce857981c3d1baebdc9"
   SDK_ARCHIVE_PREFIX: "Legacy-iOS-SDKs-f188cd4e635c290c8a041ce857981c3d1baebdc9"
   SDK_ARCHIVE_SHA256: "39aba7cafaf19014521df0c1a458aef246ef26a5b4fa930ec14606851787b3ad"
+  # Tree digest of the extracted SDK (tools/tree_digest.py), checked on every run.
+  SDK_TREE_SHA256: ""
 
 jobs:
   build:
