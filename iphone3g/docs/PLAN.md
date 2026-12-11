@@ -242,9 +242,12 @@ Decisions taken while building it (checked against the live server, 2026-12-11):
   (`mp4a.40.5`, group 233) is offered for that video; at 360 the AAC-LC group (`mp4a.40.2`, group 234) is
   listed too, and `pt_hls_pick_audio` prefers it (falls back to any group). The LC segments were checked in
   the host test: ID3v2 of 73 bytes, then ADTS profile LC at 44.1 kHz, the frame chain ends exactly at the end.
-- The relay answered a segment with 404 once in about twenty segment requests so far (the next request for
-  the same segment succeeded; the cause is not known). `PTAudioPlayer` retries a segment twice; the host
-  test retries three times and logs each failed try.
+- Open issue, relay side: in 2 of about 30 live sessions (two segments each, host test) segment 1 of the
+  AAC-LC rendition answered 404. The second time all three attempts failed. A repeat of the same request
+  sequence (12 fresh sessions, 5 test runs) did not reproduce it, and the cause is not known: the relay's
+  answer is now logged. Recovery in the app: after a 404 the media playlist is read again (the relay
+  rewrites its copy on that request), then the segment is asked for again, twice at most
+  (`PTAudioPlayer`, `PTErrorNotFound`). The host test does the same and prints the relay's answer.
 - Images: `i.ytimg.com` is fetched directly over TLS (`mqdefault.jpg`, `hqdefault.jpg` above 320 px, never
   WebP); other hosts go through the keyless relay `api.cgi/img?u=`.
 - Position: the wall clock while playing plus the start offset, not the decoder's sample count. The HE-AAC
