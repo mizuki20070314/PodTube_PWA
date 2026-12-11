@@ -1,0 +1,121 @@
+# PodTube for iPhone 3G (armv6, iOS 4.2): toolchain (cctools-port ld64 + ldid),
+# SDK (iPhoneOS 4.3), app build, binary gates, and the PodTube3G-ipa artifact.
+# Documentation: iphone3g/docs/BUILD.md
+
+name: iphone3g
+
+on:
+  push:
+    branches: [iphone3g]
+    paths:
+      - 'iphone3g/**'
+      - '.github/workflows/iphone3g.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone3g-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Bump TOOLCHAIN_REV to rebuild the cached toolchain without changing any pin.
+  TOOLCHAIN_REV: "1"
+  # cctools-port: ld64-957.1 (the branch whose ld64 emits LC_UNIXTHREAD below iOS 6).
+  CCTOOLS_PORT_REPO: "https://github.com/tpoechtrager/cctools-port.git"
+  CCTOOLS_PORT_BRANCH: "1035.1.102-ld64-957.1"
+  CCTOOLS_PORT_SHA: "7c795a0577400813459beed403ac1399197cd9a5"
+  # ldid: ProcursusTeam release binary (linux x86_64); -Hsha1 gives SHA-1 only.
+  LDID_VERSION: "v2.1.5-procursus8"
+  LDID_SHA256: "d7d8c8b06ec913b2778e3e2e0306b5383e83fafe994a3f8acf25f4a525e2a9e9"
+  # SDK: iPhoneOS4.3.sdk. Archive = EachAndOther/Legacy-iOS-SDKs at a pinned commit.
+  SDK_NAME: "iPhoneOS4.3.sdk"
+  SDK_ARCHIVE_URL: "https://codeload.github.com/EachAndOther/Legacy-iOS-SDKs/zip/f188cd4e635c290c8a041ce857981c3d1baebdc9"
+  SDK_ARCHIVE_PREFIX: "Legacy-iOS-SDKs-f188cd4e635c290c8a041ce857981c3d1baebdc9"
+  SDK_ARCHIVE_SHA256: "39aba7cafaf19014521df0c1a458aef246ef26a5b4fa930ec14606851787b3ad"
+
+jobs:
+  build:
+    name: PodTube 3G (armv6, iOS 4.2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Host packages (Ubuntu 24.04)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 libdispatch-dev libblocksruntime-dev uuid-dev zlib1g-dev \
+            make g++ zip unzip curl ca-certificates python3
+          clang-18 --version | head -1
+
+      - name: Restore toolchain cache
+        id: toolchain-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/pt-cache/toolchain
+          key: pt-toolchain-r${{ env.TOOLCHAIN_REV }}-cctools-${{ env.CCTOOLS_PORT_SHA }}-ldid-${{ env.LDID_SHA256 }}
+
+      - name: Build toolchain on a cache miss; verify pins either way
+        run: bash iphone3g/tools/build-toolchain.sh "$HOME/pt-cache/toolchain"
+
+      - name: Save toolchain cache
+        if: steps.toolchain-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/pt-cache/toolchain
+          key: ${{ steps.toolchain-cache.outputs.cache-primary-key }}
+
+      - name: Restore SDK cache
+        id: sdk-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/pt-cache/sdk
+          key: pt-sdk-${{ env.SDK_ARCHIVE_SHA256 }}-${{ env.SDK_NAME }}
+
+      - name: Fetch and verify SDK (armv6 slices checked on every run)
+        run: bash iphone3g/tools/fetch-sdk.sh "$HOME/pt-cache/sdk"
+
+      - name: Save SDK cache
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/pt-cache/sdk
+          key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
+
+      - name: Build PodTube 3G (compile, link, sign, package, binary gates)
+        working-directory: iphone3g
+        env:
+          PT_SDK_INFO: "${{ env.SDK_NAME }} (EachAndOther/Legacy-iOS-SDKs archive sha256 ${{ env.SDK_ARCHIVE_SHA256 }})"
+        run: |
+          make SDK="$HOME/pt-cache/sdk/$SDK_NAME" \
+               TOOLDIR="$HOME/pt-cache/toolchain/bin" \
+               CLANG=clang-18 OUT=out
+
+      - name: Summary of binary gates
+        if: always()
+        run: |
+          if [ -f iphone3g/out/report.txt ]; then
+            { echo '### PodTube 3G binary gates'; grep -E '^\[(PASS|FAIL)\]|^RESULT' iphone3g/out/report.txt | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'no report.txt was produced' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload IPA
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PodTube3G-ipa
+          path: iphone3g/out/PodTube3G.ipa
+          if-no-files-found: warn
+
+      - name: Upload report.txt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: report.txt
+          path: iphone3g/out/report.txt
+          if-no-files-found: warn
