@@ -34,7 +34,7 @@ static PTRootController *PTRootInstance = nil;
     UITabBarItem *item = [[UITabBarItem alloc] initWithTitle:title
                                                        image:[PTIcon imageNamed:icon size:26 color:[PTTheme text]]
                                                          tag:tag];
-    item.selectedImage = [PTIcon imageNamed:selectedIcon size:26 color:[PTTheme text]];
+    /* iOS 4 has one image per tab item (no selectedImage): the outline icon is used in both states */
     nav.tabBarItem = item;
     [item release];
     return [nav autorelease];
