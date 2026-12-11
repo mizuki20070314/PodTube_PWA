@@ -273,3 +273,36 @@ Verification so far:
   The HLS checks: play (HLS available), master (group 234, AAC-LC), media (38 segments, 213 s, no MAP, no key), two segments (ID3 73 bytes, ADTS to the end).
 - The Objective-C layer has not run on a device yet. Device run: `python -I tools\dev.py syslog --grep PTSELFTEST`
   after installing and provisioning `config.plist`.
+
+## UI (App/UI, App/Library, App/Debug)
+
+Full description: `docs/UI.md` (screens, navigation, storage, memory rules, the debug control and its commands).
+
+| Piece | Files | Role |
+|---|---|---|
+| Tabs | `UI/PTRootController` | `UITabBarController`: ホーム, 検索, ライブラリ, 設定; mini player host; remote control first responder |
+| Lists | `UI/PTFeedController`, `PTListRow`, `PTRowCell`/`PTRowView`, `PTPullHeader` | one table; manual pull-to-refresh; infinite scroll; images for visible rows only; at most 200 rows |
+| Screens | `UI/PTHomeController`, `PTSearchController`, `PTWatchController`, `PTChannelController`, `PTPlaylistController`, `PTLibraryController`, `PTSettingsController` | the screens of the plan (phase 1, audio) |
+| Playback | `UI/PTNowPlaying`, `UI/PTMiniPlayer` | the queue, up next, autoplay, resume, history, remote control; the 44-pt bar |
+| Routing | `UI/PTRouter`, `UI/PTLinkParser` | pushes the screens; YouTube links typed in search |
+| Look | `UI/PTTheme`, `UI/PTStrings` (ja/en), `UI/PTIcon` + `UI/PTIconData.c` | dark colours; strings; Material icons drawn with CoreGraphics |
+| Data | `Library/PTLibrary` | history, watch later, channels as plists in Application Support |
+| Test channel | `Debug/PTDebugControl`, `tools/ctl.py` | command files on the device (only with `debug` = true) |
+
+Service-layer additions made for the UI: `PTSettings` read-only `serverProvisioned`, `keyProvisioned`,
+`debugControl`; `PTAPI -resolveURL:done:` (the `resolve` route).
+
+Generated files: `UI/PTIconData.c` comes from the original app's `IconData.swift`:
+`python -I iphone3g\tools\make_icons.py <IconData.swift>` (52 icons; re-run only when the list changes).
+
+Device control (after the jailbreak): `python -I iphone3g\tools\ctl.py <command> [--shot NAME] [--state]`.
+The commands are listed in `docs/UI.md`; screenshots go to `iphone3g/shots/` (git-ignored). The app reads
+commands only when `config.plist` has `debug` = true.
+
+Decisions made for the UI (not in the plan above):
+- Rows are horizontal (120×68 thumbnail beside the text), not full-width 16:9 as in the original, so that
+  the images are small enough for the 3G's budget. Watch artwork is 320×180.
+- Pull-to-refresh asks the home feed with `fresh: NO` (the visitor is kept); the watched ids are the "seen" list.
+- Lists keep at most 200 rows. The UI language is the same setting as the server language (PTSettings
+  `language`): it changes the strings at once; screens already open keep their titles until they reload.
+- Watch later and subscriptions are local (there is no sign-in in this phase).

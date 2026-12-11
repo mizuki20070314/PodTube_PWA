@@ -98,7 +98,7 @@ jobs:
         env:
           PT_SDK_INFO: "${{ env.SDK_NAME }} (EachAndOther/Legacy-iOS-SDKs archive sha256 ${{ env.SDK_ARCHIVE_SHA256 }})"
         run: |
-          make SDK="$HOME/pt-cache/sdk/$SDK_NAME" \
+          make -k SDK="$HOME/pt-cache/sdk/$SDK_NAME" \
                TOOLDIR="$HOME/pt-cache/toolchain/bin" \
                CLANG=clang-18 OUT=out
 

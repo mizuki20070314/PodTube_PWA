@@ -34,8 +34,7 @@ static PTRootController *PTRootInstance = nil;
     UITabBarItem *item = [[UITabBarItem alloc] initWithTitle:title
                                                        image:[PTIcon imageNamed:icon size:26 color:[PTTheme text]]
                                                          tag:tag];
-    [item setFinishedSelectedImage:[PTIcon imageNamed:selectedIcon size:26 color:[PTTheme text]]
-       withFinishedUnselectedImage:[PTIcon imageNamed:icon size:26 color:[PTTheme text]]];
+    item.selectedImage = [PTIcon imageNamed:selectedIcon size:26 color:[PTTheme text]];
     nav.tabBarItem = item;
     [item release];
     return [nav autorelease];
@@ -96,7 +95,7 @@ static PTRootController *PTRootInstance = nil;
 {
     [super viewDidLoad];
     self.view.backgroundColor = [PTTheme background];
-    self.tabBar.barStyle = UIBarStyleBlack;
+    /* the tab bar keeps the system's style: UITabBar has no barStyle or tintColor before iOS 5 */
     [self.view addSubview:[PTMiniPlayer shared]];
     [[PTMiniPlayer shared] refresh];
 }
