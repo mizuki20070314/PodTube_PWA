@@ -71,6 +71,7 @@ static NSString *PTTrimmed(NSString *s)
     [suggestToken release];
     [resolveToken cancel];
     [resolveToken release];
+    searchBar.delegate = nil;
     [searchBar release];
     [query release];
     [super dealloc];

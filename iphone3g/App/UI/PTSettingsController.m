@@ -61,7 +61,9 @@ static NSArray *PTRegions(void)
     table.delegate = nil;
     table.dataSource = nil;
     [table release];
+    urlField.delegate = nil;
     [urlField release];
+    keyField.delegate = nil;
     [keyField release];
     [languageControl release];
     [results release];
