@@ -39,7 +39,7 @@ endif
 # -miphoneos-version-min say the same thing; keep both as documented.
 TARGET_FLAGS := -target armv6-apple-ios$(MIN_IOS) -arch armv6 -isysroot $(SDK) \
                 -miphoneos-version-min=$(MIN_IOS) -mno-thumb
-CFLAGS_ALL   := $(TARGET_FLAGS) -O2 -g0 -Wall -Wno-overriding-option -MMD -MP $(INCLUDES) $(CFLAGS_EXTRA)
+CFLAGS_ALL   := $(TARGET_FLAGS) -O2 -g0 -Wall -Wno-overriding-option -MMD -MP -DPT_HAVE_ZLIB=1 $(INCLUDES) $(CFLAGS_EXTRA)
 OBJC_FLAGS   := -fno-objc-arc
 
 # Link with cctools-port's ld64 directly (no driver): crt1.3.1.o gives the

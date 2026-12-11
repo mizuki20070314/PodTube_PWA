@@ -1,0 +1,208 @@
+# PodTube for iPhone 3G — design notes (orchestrator's plan)
+
+Port of [podtube-ios12](https://github.com/mizuki20070314/podtube-ios12) to the **iPhone 3G**.
+This file is the shared source of truth for everyone working on the port. Read it first.
+
+## Target device (measured on the real device, 2026-12-11)
+
+| | |
+|---|---|
+| Model | iPhone1,2 (iPhone 3G), N82AP |
+| iOS | 4.2.1 (8C148) — the last iOS for this device |
+| CPU | ARM1176JZF-S, **armv6**, 412 MHz, no NEON, VFPv2 |
+| RAM | 128 MB (an app gets maybe 30–40 MB before memory warnings) |
+| Screen | 320×480, non-Retina (scale 1.0) |
+| Video HW decoder | **H.264 Baseline only** (≤640×480, ≤1.5 Mbps), AAC-LC / HE-AAC |
+| Jailbreak | not yet (planned: redsn0w + Cydia + AppSync + OpenSSH) |
+
+## Decisions (agreed with the user)
+
+1. **Backend = the PodTube PWA server** (`api.cgi`), not YouTube directly.
+   Default base URL `https://my-dev.sakura.ne.jp/podtube/api.cgi/`. Requests carry the access key in the
+   `X-PT-Key` header. The key is entered by the user in Settings (never hard-coded, never committed).
+   Server source (read-only reference): `C:\Users\Mizuki\podtube-pwa\pwa\srv\podtube\` (`api.py` routes,
+   `hls.py` media relay, `parsers.py` JSON shapes). The M17 Lua client in `C:\Users\Mizuki\podtube-pwa\pwa\m17\`
+   is another thin client of the same API — use it as a worked example of the API contract.
+2. **TLS is mandatory and lives in the app.** The server only accepts TLS 1.2/1.3 (measured: TLS 1.0/1.1 rejected;
+   `ECDHE-RSA-AES128-GCM-SHA256` and `ECDHE-RSA-AES256-GCM-SHA384` accepted; cert `*.sakura.ne.jp` issued by
+   "Gehirn RSA Domain Validation Secure Server CA 2"). iOS 4.2.1 only speaks TLS 1.0, so the system networking
+   (NSURLConnection, MPMoviePlayer's own HTTP) **cannot** reach it. We vendor **BearSSL** (TLS 1.2 client, C, small,
+   no malloc) with our own trust-anchor list, over plain BSD sockets.
+3. **Language: Objective-C with manual retain/release (MRC), plus C.** No Swift (needs iOS 7), no ARC
+   (needs libarclite which we do not have on Linux). Blocks and GCD are OK (iOS 4.0+), but remember `Block_copy`
+   / `[block copy]` under MRC.
+4. **Build: GitHub Actions only** (Linux runner): clang 18 + cctools-port `ld64-957.1` + **`iPhoneOS4.3.sdk`**
+   (the 5.0/5.1 SDK mirrors have armv7-only UIKit/MediaPlayer/QuartzCore — verified, unusable),
+   `-arch armv6 -miphoneos-version-min=4.2`, linked directly with ld64 + `crt1.3.1.o` (→ `LC_UNIXTHREAD`),
+   fake-signed with `ldid -S` (SHA-1 only), packaged as an `.ipa`. **Green as of 2026-12-11.**
+   Lives in github.com/mizuki20070314/PodTube_PWA, branch `iphone3g`, directory `iphone3g/`, workflow
+   `.github/workflows/iphone3g.yml`; see `iphone3g/docs/BUILD.md` there. Headers are 4.3 — APIs added in 4.3
+   (e.g. some AVFoundation/MediaPlayer additions) must not be used without a runtime check.
+5. **Install: jailbreak (redsn0w) + Cydia packages OpenSSH, afc2d, uikittools — no AppSync** (none exists
+   for iOS 4.2.1 any more). The app is installed like a Cydia app: copy `PodTube3G.app` to
+   `/Applications/` over AFC2, then run `uicache` as user `mobile` over SSH tunnelled through usbmux (port 22).
+   The binary is ldid pseudo-signed (SHA-1). Logs via `com.apple.syslog_relay`. Because it lives in
+   `/Applications`, the app's data goes to `/var/mobile/Library/…` style paths — use
+   `NSSearchPathForDirectoriesInDomains` and a subfolder named after the bundle id; never assume a sandbox.
+6. **Playback, phase 1 = audio.** YouTube no longer serves anything the 3G can decode in hardware: every H.264
+   rendition (HLS and DASH) is Main/High profile, and the only Baseline format (itag 18) answers 403. AAC audio
+   works. Phase 1 plays the **audio-only HLS rendition of the server's relay** through `MPMoviePlayerController`,
+   fed by a **local HTTP proxy on 127.0.0.1** inside the app (the proxy speaks TLS 1.2 to the server).
+   Phase 2 (later, separate spike): software H.264 decode (FFmpeg's h264 decoder built for armv6) of the 144p/240p
+   rendition, drawn with OpenGL ES 1.1, synced to the audio clock.
+
+## API / SDK limits on iOS 4.2.1 (don't use these)
+
+- `NSJSONSerialization` (iOS 5) → use our own JSON parser (`Core/PTJSON`).
+- ObjC subscripting `a[i]`, `d[@"k"]` (needs iOS 6 runtime / arclite) → use `objectAtIndex:` / `objectForKey:`.
+  Prefer no object literals at all (`@{}`, `@[]`, `@()`), to be safe.
+- `__weak`, ARC, storyboards, Auto Layout, `UIAppearance`, `NSURLSession`, `UICollectionView` (iOS 6),
+  `UIRefreshControl` (iOS 6), `dispatch_get_main_queue` is fine, `UIActivityViewController` (iOS 6),
+  `UIImage imageWithData:scale:` (iOS 6), `NSRegularExpression` (iOS 4.0 — OK), `UIViewController`
+  containment (iOS 5) → don't.
+- `NSURLConnection` / `MPMoviePlayerController` must only ever be pointed at `http://127.0.0.1:<port>/…`
+  (our proxy) or at plain-HTTP hosts — never at TLS-1.2-only hosts.
+- Memory: avoid holding whole API responses + parsed trees longer than needed; thumbnails 320×180 JPEG max,
+  LRU-cached (≈ 4 MB), respond to memory warnings.
+
+## Repository layout (planned)
+
+```
+App/            Objective-C app (UIKit, MRC)
+  Core/         PTTLS (BearSSL socket wrapper, C), PTHTTP (HTTP/1.1 client, keep-alive, chunked, gzip via libz),
+                PTJSON (parser → NSDictionary/NSArray), PTAPI (PWA server client), PTProxy (local HTTP media proxy)
+  UI/           view controllers
+  Resources/    Info.plist, icons
+ThirdParty/bearssl/   vendored BearSSL (MIT)
+tools/dev.py    device tool (Windows, Python stdlib only): info / apps / push / install / syslog / crashes
+.github/workflows/build.yml
+docs/
+```
+
+## Device facts for tools
+
+- usbmuxd: Apple Mobile Device Service on `127.0.0.1:27015` (Windows). Pair record:
+  `C:\ProgramData\Apple\Lockdown\<udid>.plist`.
+- lockdownd on iOS 4 needs session TLS **1.0** with `AES128-SHA`, `OP_LEGACY_SERVER_CONNECT`
+  (Python: `ctx.maximum_version = TLSv1`, `set_ciphers("AES128-SHA:AES256-SHA:DES-CBC3-SHA:@SECLEVEL=0")`).
+  A modern ClientHello just times out. Working probe: see `tools/` once written.
+
+## tools/dev.py
+
+Windows device tool, Python 3.13, **stdlib only**. Run from the repo root: `python -I tools\dev.py <command>`.
+Add `--udid <UDID>` when more than one device is attached.
+
+It talks to usbmuxd (Apple Mobile Device Service, `127.0.0.1:27015`), takes the attached device from that list,
+and loads its pair record from `%ProgramData%\Apple\Lockdown\<udid>.plist`. Lockdown and any service that asks for
+`EnableServiceSSL` use the TLS 1.0 legacy context described above. The host cert/key are written to a temp dir only
+while OpenSSL loads them, and the dir is deleted right after. Nothing is written into the repo.
+
+| Command | What it does |
+|---|---|
+| `info` | name, ProductType, HardwareModel, ProductVersion, BuildVersion, UDID, CPU arch, free data disk; whether `com.apple.afc2` starts (jailbreak FS); whether `com.saurik.Cydia` is installed |
+| `apps [--all]` | installation_proxy Browse. User apps by default; `--all` adds System apps |
+| `ls [--afc2] PATH` | list a directory (type and size), or show one file |
+| `push [--afc2] LOCAL REMOTE` | upload in 64 KB chunks; checks the size on the device afterwards |
+| `pull [--afc2] REMOTE LOCAL` | download; checks the size; writes `LOCAL.part` and renames it on success |
+| `rm [--afc2] REMOTE` | delete a file or an empty directory (refuses `/`) |
+| `install FILE.ipa` | checks the zip has one `Payload/*.app/Info.plist`; uploads to `/PublicStaging/<name>.ipa`; runs installation_proxy `Install` (`PackageType: Developer`) and prints progress; afterwards removes the staged copy, and `/PublicStaging` too if this run created it |
+| `uninstall BUNDLE_ID` | installation_proxy `Uninstall`, printing progress |
+| `syslog [--grep REGEX] [--seconds N]` | streams `com.apple.syslog_relay` (NUL-separated messages, decoded as UTF-8). The relay replays recent history first. Stops after N seconds or on Ctrl+C |
+| `crashes [--pull DIR] [--grep REGEX]` | runs `com.apple.crashreportmover` (waits for its `ping`), then lists or pulls files from `com.apple.crashreportcopymobile`. The mover moves new reports into the copy-able area, as `idevicecrashreport` does |
+| `tunnel [--local-port 2222] [--remote-port 22]` | usbmux TCP forwarder, like iproxy: listens on `127.0.0.1:<local>` and opens one usbmux connection per client to the device port; both directions run in threads. Ctrl+C stops it. Warns if nothing listens on the device port yet |
+| `ssh-setup` | needs AFC2. Creates `%USERPROFILE%\.ssh\podtube3g_ed25519` and `podtube3g_rsa` (RSA 2048) once, with no passphrase. Appends both public keys to `/var/root/.ssh/authorized_keys` and `/var/mobile/.ssh/authorized_keys` (creates the folders; a key already present is not added again). Prints the ssh command lines |
+| `sh [command ...]` | runs a command as root over SSH, through an in-process tunnel on a free local port. The words are joined with spaces, as with ssh, so quote the whole command for the phone's shell (`sh "ls -l /var/mobile"`). No command = interactive shell. Exit code = the remote exit code |
+| `deploy FILE.ipa\|App.app` | needs AFC2 and SSH. Uploads the bundle to `/Applications/<Name>.app.new` over AFC2 (each file's size is checked). Then, over SSH (`sh -s`): `killall` the executable (errors ignored), move the old bundle aside, move `.new` into place, `chown -R root:wheel`, `chmod -R a+rX`, `chmod 755` the executable, delete the old copy, and run `su mobile -c uicache` (fallback `uicache`). Prints timings. If the move into place fails, the old bundle is put back |
+| `launch BUNDLE_ID` | over SSH: runs `open <bundle-id>` if the phone has `open` (Cydia `com.conradkramer.open`); otherwise it tells you to tap the icon |
+| `dataput BUNDLE_ID LOCAL REMOTE_REL` | needs AFC2. Copies a local file to `/var/mobile/Library/<bundle-id>/<REMOTE_REL>` (folders are created). Prints the destination and byte count, never the content |
+| `dataget BUNDLE_ID REMOTE_REL LOCAL` | needs AFC2. The reverse of `dataput` (LOCAL may be a folder) |
+
+`--afc2` is `com.apple.afc2` (whole filesystem). Without a jailbreak it fails with `InvalidService`, and the tool says so.
+Plain `com.apple.afc` is rooted at the media partition (`/var/mobile/Media`).
+
+Device notes (iOS 4.2.1):
+- AFC `FILE_OPEN` replies with opcode 14 (`FILE_OPEN_RES`, carrying the 8-byte handle), not `DATA`.
+- An unsigned dummy IPA fails in installation_proxy at the inspection step (`PackageInspectionFailed`, 20%), so it does not exercise the signature/AppSync path.
+
+### SSH, deploy and data (jailbroken phone only)
+
+- Everything here needs the jailbreak (redsn0w + Cydia: OpenSSH, afc2d). `ssh-setup`, `deploy`, `dataput` and
+  `dataget` need `com.apple.afc2`; `sh`, `deploy` and `launch` need sshd on device port 22. Without them the tool
+  stops with a message that says what is missing, before it changes anything on the phone.
+- Login goes through the in-process `Tunnel` (the same forwarder as `tunnel`), so no port needs forwarding by hand.
+  ssh runs as `root@127.0.0.1` with `-o StrictHostKeyChecking=accept-new -o HostKeyAlias=podtube3g
+  -o UserKnownHostsFile="<.ssh>/podtube3g_known_hosts" -o BatchMode=yes`. `HostKeyAlias` keeps a single known_hosts
+  entry even though the local tunnel port changes; `BatchMode` stops ssh from waiting for a password.
+- Key choice: the first login of each run tries `podtube3g_ed25519`, then `podtube3g_rsa` with the options in
+  `LEGACY_SSH_OPTS` (`PubkeyAcceptedAlgorithms`, `HostKeyAlgorithms`, `KexAlgorithms`, `Ciphers`). OpenSSH older than
+  6.5 does not know ed25519, so expect the RSA fallback on an old phone. Add options to `LEGACY_SSH_OPTS` if a
+  handshake still fails.
+- Keys are kept only in the user's `.ssh` folder, never in the repo. `PODTUBE_SSH_DIR` moves that folder, for tests
+  only. The tool never stores the server access key: `dataput` copies a file you choose, so keep that file outside
+  the repo.
+- `deploy` moves the old bundle aside rather than deleting it first, so a failed move puts the old version back.
+  Its `killall` and `chmod` use `CFBundleExecutable` from the bundle's `Info.plist`.
+
+## Core networking (C)
+
+Portable C99 in `App/Core/` (no Objective-C). TLS is BearSSL 0.6 vendored in `ThirdParty/bearssl/`
+(`VERSION.txt` has the tarball SHA-256; compile every `src/**/*.c` with `-I inc -I src`, and `-w`
+if you want quiet logs; autodetection picks the 32-bit code on armv6). Build and test on Windows:
+`powershell -ExecutionPolicy Bypass -File tests\host\build.ps1` (add `-Variant 32` for the ILP32 code
+path the 3G runs). Output goes to `tests\host\out\` (git-ignored). Exit code = number of failures.
+
+Files and roles:
+- `pt_sock.h/.c`: the only `#ifdef _WIN32` for sockets. BSD sockets everywhere else; `SO_NOSIGPIPE` on Darwin.
+- `pt_tls.h/.c`: blocking TLS 1.2 (BearSSL `br_sslio`) or plain TCP behind one API. Resumes sessions per host:port.
+- `pt_http.h/.c`: HTTP/1.1 client. Keep-alive pool, chunked, gzip (`PT_HAVE_ZLIB`), redirects, streaming.
+- `pt_json.h/.c`: JSON parser to a read-only tree in one arena.
+- `pt_trust_anchors.h` and `pt_trust_anchors.c` (generated): 18 roots. Regenerate with
+  `python -I tools/gen_trust_anchors.py` (`--check` for CI). Sources and fingerprints: `tools/roots/SOURCE.txt`.
+
+Main API (C99; error codes are the `PT_*_E_*` enums in each header, `*_strerror()` for text):
+```c
+pt_http_client *pt_http_client_new(void);           void pt_http_client_free(pt_http_client *);
+int  pt_http_send(pt_http_client *c, const pt_http_request *req, pt_http_response *resp);
+void pt_http_response_free(pt_http_response *);     void pt_http_close_idle(pt_http_client *);
+void pt_http_get_stats(const pt_http_client *, pt_http_stats *);   /* requests, connects, handshakes, resumed, reused */
+const char *pt_http_strerror(int err);
+
+pt_tls_conn *pt_tls_connect(const char *host, unsigned port, int use_tls, int timeout_ms,
+                            pt_tls_sessions *sessions, int *err);
+int  pt_tls_write_all(pt_tls_conn *c, const void *buf, size_t len);   /* 0 or -1 */
+int  pt_tls_read(pt_tls_conn *c, void *buf, size_t len);             /* >0 bytes, 0 closed, -1 error */
+void pt_tls_close(pt_tls_conn *c);
+pt_tls_sessions *pt_tls_sessions_new(void);         void pt_tls_sessions_free(pt_tls_sessions *);
+
+pt_json_doc *pt_json_parse(const void *data, size_t len, pt_json_error *err);   /* err: code, offset */
+void pt_json_free(pt_json_doc *);                   const pt_json *pt_json_root(const pt_json_doc *);
+const pt_json *pt_json_get(const pt_json *obj, const char *key);    /* first match, NULL if absent */
+const pt_json *pt_json_at(const pt_json *arr, size_t i);            size_t pt_json_count(const pt_json *);
+const pt_json_member *pt_json_member_at(const pt_json *obj, size_t i);  /* key, key_len, value */
+int pt_json_get_string(const pt_json *v, const char **s, size_t *len);  int pt_json_get_number(const pt_json *v, double *d);
+int pt_json_get_int(const pt_json *v, int64_t *i);                       int pt_json_get_bool(const pt_json *v, int *b);
+```
+`pt_http_request`: `method` (NULL = GET), `url` (http:// or https://), `headers`/`nheaders`, `body`/`body_len`,
+`timeout_ms` (0 = 20 s), `max_redirects` (0 = return 3xx; up to 3 followed), `max_body` (0 = 4 MB), and for
+streaming set `on_data(ctx, bytes, len)` (non-zero aborts) and optionally `on_headers(ctx, head)`.
+`pt_http_response`: `head` (`status`, `content_length`, `chunked`, `gzip`, `content_type`, `location`,
+`headers`, `final_url`), `body` (buffered mode, NUL-terminated), `body_len`.
+Client headers `Host`, `Content-Length`, `Transfer-Encoding`, `Connection` are rejected. CR/LF in values is rejected.
+
+Behaviour the Objective-C layer must know:
+- Errors to show: `PT_HTTP_E_CLOCK` = "device clock is wrong" (certificate date check); `UNTRUSTED`, `NAME`,
+  `CERT`, `TLS` = certificate or handshake problems; `TIMEOUT`, `CONNECT`, `RESOLVE`, `IO`, `TRUNCATED` = network.
+- One `pt_http_client` per thread (not synchronised). The API client and the media proxy each get their own.
+- Keep-alive: idle connections live 15 s, up to 4 per client. A pooled connection that dies before any response
+  byte is retried once on a new connection, for any method, so a POST can in rare cases run twice.
+- The sakura server (`my-dev.sakura.ne.jp`) chains to **Sectigo Public Server Authentication Root R46**
+  (intermediate "Gehirn RSA Domain Validation Secure Server CA 2", which the server sends).
+- Limits: 4 MB buffered body (decoded), 64 KB response head, 256 headers, JSON depth 128, 500 000 values,
+  numbers up to 400 characters, strict UTF-8 in strings. A TLS connection costs about 33 KB of I/O buffer plus its context.
+- iOS build notes: compile `App/Core/*.c` with `-std=c99 -I ThirdParty/bearssl/inc -I App/Core`. Add
+  `-DPT_HAVE_ZLIB` and link `-lz` (it is in the iOS SDK) to enable gzip. Do not define `BR_64` for armv6.
+- Not implemented: IPv6 literal URLs, `Expect: 100-continue`, chunked request bodies, HTTP proxies, client
+  certificates, TLS 1.3 (the server does not need it).
+- Verified on the PC: the 64-bit and forced 32-bit (`-Variant 32`) builds both pass; the BSD socket branch
+  and the ILP32 build compile with `-Werror` against stub headers. Gzip has only been compile-checked
+  (this PC has no zlib). Run the host test on the device once it is up.

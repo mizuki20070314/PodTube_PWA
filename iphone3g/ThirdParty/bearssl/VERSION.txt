@@ -1,0 +1,26 @@
+BearSSL 0.6 (vendored, unmodified sources)
+
+Upstream:       https://bearssl.org/bearssl-0.6.tar.gz
+SHA-256:        6705BBA1714961B41A728DFC5DEBBE348D2966C117649392F8C8139EFC83FF14
+Size:           765094 bytes
+Fetched:        2026-12-11
+License:        MIT (see LICENSE.txt, "Copyright (c) 2016 Thomas Pornin")
+
+Vendored:       LICENSE.txt, inc/ (13 public headers), src/ (all of it, including the
+                *.t0 T0-language sources of some generated .c files; the .t0 files are
+                NOT compiled, only the .c files are).
+Removed:        Makefile, mk/, conf/, build/, tools/ (brssl), test/, samples/, README.txt,
+                Doxyfile, and the Windows T0Comp.exe binary that came in the tarball.
+
+How to build:   compile every src/**/*.c with:  -I inc -I src
+                (src/config.h has every option commented out, so the library autodetects
+                the target. Relevant results for our targets:
+                  - iOS armv6 (ILP32, unsigned long is 32-bit): BR_64 off (32-bit code),
+                    BR_USE_UNIX_TIME on (__APPLE__), BR_USE_URANDOM on (__APPLE__),
+                    BR_ARMEL_CORTEXM_GCC off, no inline asm, BR_INT128 off.
+                  - Windows host test (clang, x86_64-w64-mingw32): BR_64 on, BR_INT128 on,
+                    BR_USE_WIN32_TIME + BR_USE_WIN32_RAND on (link -ladvapi32).)
+                The test build (tests/host/build.ps1) can force the 32-bit code paths with
+                -DBR_64=0 -DBR_INT128=0 to exercise what the device will run.
+Time:           X.509 validation uses time() via BR_USE_UNIX_TIME. Expired and not-yet-valid
+                certificates both report BR_ERR_X509_EXPIRED (54) in this version.

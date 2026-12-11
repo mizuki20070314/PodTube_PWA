@@ -1,0 +1,69 @@
+Trust anchor sources (curated subset of the Mozilla root store)
+=========================================================
+
+Bundle:      https://curl.se/ca/cacert.pem
+Bundle date: 'Certificate data from Mozilla as of: Thu Dec  3 04:12:02 2026 GMT'
+Bundle SHA-256 (file as fetched 2026-12-11): E356A5219F234DA64B8589947E3A6F1ED9FC0906358C8D354D804BF3C0FF2F12
+
+Each certificate below was checked against the '# Fingerprint (SHA-256)' line
+of its bundle entry before being written here.
+
+usertrust-rsa-certification-authority.pem
+    label:  USERTrust RSA Certification Authority
+    sha256: E793C9B02FD8AA13E21C31228ACCB08119643B749C898964B1746D46C3D4CBD2
+usertrust-ecc-certification-authority.pem
+    label:  USERTrust ECC Certification Authority
+    sha256: 4FF460D54B9C86DABFBCFC5712E0400D2BED3FBC4D4FBDAA86E06ADCD2A9AD7A
+comodo-rsa-certification-authority.pem
+    label:  COMODO RSA Certification Authority
+    sha256: 52F0E1C4E58EC629291B60317F074671B85D7EA80D5B07273463534B32B40234
+isrg-root-x1.pem
+    label:  ISRG Root X1
+    sha256: 96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6
+isrg-root-x2.pem
+    label:  ISRG Root X2
+    sha256: 69729B8E15A86EFC177A57AFB7171DFC64ADD28C2FCA8CF1507E34453CCB1470
+gts-root-r1.pem
+    label:  GTS Root R1
+    sha256: D947432ABDE7B7FA90FC2E6B59101B1280E0E1C7E4E40FA3C6887FFF57A7F4CF
+gts-root-r3.pem
+    label:  GTS Root R3
+    sha256: 34D8A73EE208D9BCDB0D956520934B4E40E69482596E8B6F73C8426B010A6F48
+gts-root-r4.pem
+    label:  GTS Root R4
+    sha256: 349DFA4058C5E263123B398AE795573C4E1313C83FE68F93556CD5E8031B3C7D
+globalsign-root-ca-r3.pem
+    label:  GlobalSign Root CA - R3
+    sha256: CBB522D7B7F127AD6A0113865BDF1CD4102E7D0759AF635A7CF4720DC963C53B
+globalsign-root-ca-r6.pem
+    label:  GlobalSign Root CA - R6
+    sha256: 2CABEAFE37D06CA22ABA7391C0033D25982952C453647349763A3AB5AD6CCF69
+globalsign-ecc-root-ca-r4.pem
+    label:  GlobalSign ECC Root CA - R4
+    sha256: B085D70B964F191A73E4AF0D54AE7A0E07AAFDAF9B71DD0862138AB7325A24A2
+globalsign-ecc-root-ca-r5.pem
+    label:  GlobalSign ECC Root CA - R5
+    sha256: 179FBC148A3DD00FD24EA13458CC43BFA7F59C8182D783A513F6EBEC100C8924
+digicert-global-root-g2.pem
+    label:  DigiCert Global Root G2
+    sha256: CB3CCBB76031E5E0138F8DD39A23F9DE47FFC35E43C1144CEA27D46A5AB1CB5F
+digicert-global-root-g3.pem
+    label:  DigiCert Global Root G3
+    sha256: 31AD6648F8104138C738F39EA4320133393E3A18CC02296EF97C2AC9EF6731D0
+digicert-tls-rsa4096-root-g5.pem
+    label:  DigiCert TLS RSA4096 Root G5
+    sha256: 371A00DC0533B3721A7EEB40E8419E70799D2B0A0F2C1D80693165F7CEC4AD75
+digicert-tls-ecc-p384-root-g5.pem
+    label:  DigiCert TLS ECC P384 Root G5
+    sha256: 018E13F0772532CF809BD1B17281867283FC48C6E13BE9C69812854A490C1B05
+sectigo-public-server-authentication-root-r46.pem
+    label:  Sectigo Public Server Authentication Root R46
+    sha256: 7BB647A62AEEAC88BF257AA522D01FFEA395E0AB45C73F93F65654EC38F25A06
+sectigo-public-server-authentication-root-e46.pem
+    label:  Sectigo Public Server Authentication Root E46
+    sha256: C90F26F0FB1B4018B22227519B5CA2B53E2CA5B3BE5CF18EFE1BEF47380C5383
+
+Regenerate: python tools/gen_trust_anchors.py  (reads this directory).
+Not included, because they are absent from the 2026-12 bundle: AAA Certificate
+Services, GlobalSign Root CA (R1), DigiCert Global Root CA (G1), GTS Root R2.
+Baltimore CyberTrust Root is expired and not used.
