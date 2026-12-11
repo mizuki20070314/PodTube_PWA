@@ -101,8 +101,10 @@ def run(args):
                 return not left
 
             try:
-                wait_for(deadline, "the app to read the command (is debug = true in config.plist, "
-                                   "and is PodTube running?)", consumed)
+                wait_for(deadline, "the app to read the command. Check that debug = true in config.plist, that "
+                                   "PodTube is running, and that the folders are owned by mobile: "
+                                   "dev.py sh \"chown -R mobile /var/mobile/Library/com.podtube.iphone3g\"",
+                         consumed)
             except dev.DevError:
                 for name in names:  # do not leave a stale command for a later run
                     if name in afc.listdir(cmd_dir):

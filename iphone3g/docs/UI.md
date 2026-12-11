@@ -100,6 +100,12 @@ python -I iphone3g\tools\ctl.py state                  # prints state.json
 python -I iphone3g\tools\ctl.py back --shot after-back --udid <UDID>
 ```
 
+The app runs as `mobile`, so the folders it writes in must belong to `mobile`. A folder that `dataput` or
+`ctl.py` created over AFC2 belongs to root; fix it once with
+`python -I iphone3g\tools\dev.py sh "chown -R mobile /var/mobile/Library/com.podtube.iphone3g"`.
+Until then the app cannot delete a command file, so it runs each one only once (by file name) and `ctl.py`
+times out with that hint.
+
 Options: `--shot NAME` pulls `shots/NAME.png` into `iphone3g/shots/` (git-ignored) after the command;
 `--state` also prints the state; `--wait SEC` (default 30) for the app to take the command. The tool exits
 1 with a message when the app does not pick the command up (usually debug is off, or PodTube is not

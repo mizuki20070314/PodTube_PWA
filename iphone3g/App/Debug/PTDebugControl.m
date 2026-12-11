@@ -25,6 +25,7 @@
     NSString *cmdDir;
     NSString *shotDir;
     NSString *lastError;
+    NSMutableSet *handled;      /* command file names already run: a file that cannot be deleted runs once */
 }
 
 + (PTDebugControl *)shared
@@ -44,6 +45,7 @@
     if (self) {
         cmdDir = [[PT_CTL_BASE stringByAppendingPathComponent:@"cmd"] retain];
         shotDir = [[PT_CTL_BASE stringByAppendingPathComponent:@"shots"] retain];
+        handled = [[NSMutableSet alloc] init];
     }
     return self;
 }
@@ -55,6 +57,7 @@
     [cmdDir release];
     [shotDir release];
     [lastError release];
+    [handled release];
     [super dealloc];
 }
 
@@ -103,7 +106,12 @@
         if (text == nil || ![text hasSuffix:@"\n"]) {
             continue;
         }
+        /* a file the app cannot delete (the folder owned by root) must not run again on the next tick */
         [fm removeItemAtPath:path error:NULL];
+        if ([handled containsObject:name]) {
+            continue;
+        }
+        [handled addObject:name];
         [self runLine:text];
     }
 }
