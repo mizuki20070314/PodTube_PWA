@@ -543,7 +543,8 @@ Device check of this round (build 221a4aa, CI 29 of 29; `dev.py syslog` and `ctl
   chevron stays visible, as the way to leave the page.
 - Production, before the upstream-start change: session K7B1 was killed by the host twice (exit 137, at 174 s and at
   1590 s). The server restarted it from segments 29 and 265, and the third run ended with ENDLIST (386 segments).
-- Fullscreen: on, the movie kept playing. Off (build 221a4aa): "movie error", and audio at 36.8 s. Fixed after that: a stop
-  after the picture was fullscreen, or the user's Done (MPMovieFinishReasonUserExited), starts the picture again in place
-  (`PTVIDEO back from fullscreen`). To be checked on the device with the build that carries it.
+- Fullscreen: on, the movie kept playing. Off (build 221a4aa): the stop came with reason 2 (MPMovieFinishReasonUserExited),
+  which the code took as an error, and the audio took over at 36.8 s. Build 0e0c3d5: `PTVIDEO movie stopped: reason 2, end
+  0, fullscreen before 1, restartable 1`, then `PTVIDEO back from fullscreen at 30.6 s`, and the picture played again from
+  30.6 s in the same session (21:28, 2exWEKrUjro).
 - Not run by the orchestrator: the lock screen (see the report).
