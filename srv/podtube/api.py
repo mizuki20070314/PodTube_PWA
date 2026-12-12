@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-from . import VERSION, account, config, hls, parsers, yt
+from . import VERSION, account, config, ejs, hls, parsers, yt
 from .innertube import InnerTube, InnerTubeError
 from .util import HttpError, format_duration, is_video_id, parse_json, request, ssl_context
 
@@ -437,6 +437,30 @@ def r_diag(req, it):
     return {"lines": lines, "sid": holder.get("sid"), "visitor": it.visitor, "hl": it.hl, "gl": it.gl, "version": VERSION}
 
 
+def _ejs(fn, *args):
+    """Runs an ejs.py call; its errors become API errors (bad input 400, YouTube or the solver 502)."""
+    try:
+        return fn(*args)
+    except ejs.EjsError as e:
+        if e.kind == "bad":
+            raise Err("bad", e.message, 400)
+        raise Err("http", e.message, 502)
+
+
+def r_ejs_player(req, it):
+    """The current player (and with v=<video id> the embed context of that video), see ejs.py."""
+    v = req.query.get("v", "")
+    if v:
+        return _ejs(ejs.player_for_video, v)
+    return _ejs(ejs.player_info)
+
+
+def r_ejs_solve(req, it):
+    """The signature / n answers of a player for the challenges of the phone's stream URLs, see ejs.py."""
+    b = req.body
+    return _ejs(ejs.solve, b.get("player"), b.get("s"), b.get("n"))
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # account routes
 # ---------------------------------------------------------------------------------------------------------------------
@@ -539,13 +563,13 @@ GET_ROUTES = {
     "channeltab": r_channeltab, "channelbasics": r_channelbasics, "channellive": r_channellive,
     "resolve": r_resolve, "playlist": r_playlist,
     "play": r_play, "captions": r_captions, "search": r_search, "reel/seq": r_reel_seq, "reel/item": r_reel_item,
-    "livechat/info": r_livechat_info, "diag": r_diag,
+    "livechat/info": r_livechat_info, "diag": r_diag, "ejs/player": r_ejs_player,
     "acct/playlist": c_playlist, "acct/subscribed": c_subscribed, "acct/profile": c_profile,
     "acct/watchstate": c_watchstate, "acct/subscriptions": c_subscriptions, "acct/channels": c_channels,
 }
 POST_ROUTES = {
     "home": r_home, "continuation": r_continuation, "comments": r_comments, "replies": r_replies,
-    "livechat": r_livechat, "subsfeed": r_subsfeed,
+    "livechat": r_livechat, "subsfeed": r_subsfeed, "ejs/solve": r_ejs_solve,
     "auth/device": a_device, "auth/poll": a_poll, "auth/refresh": a_refresh, "auth/revoke": a_revoke,
     "acct/browse": c_browse, "acct/like": c_like, "acct/subscribe": c_subscribe, "acct/editplaylist": c_editplaylist,
     "acct/track/start": c_track_start, "acct/track/end": c_track_end,

@@ -45,7 +45,8 @@ chmod 700 ~/.podtube
 # ---- code (replaced as a whole)
 rm -rf ~/.podtube/code/podtube.new && mkdir ~/.podtube/code/podtube.new
 tar -xzf ~/tmp/podtube-code.tgz -C ~/.podtube/code/podtube.new
-chmod 644 ~/.podtube/code/podtube.new/*.py
+find ~/.podtube/code/podtube.new -type d -exec chmod 755 {} +
+find ~/.podtube/code/podtube.new -type f -exec chmod 644 {} +
 [ -d ~/.podtube/code/podtube ] && mv ~/.podtube/code/podtube ~/.podtube/code/podtube.old
 mv ~/.podtube/code/podtube.new ~/.podtube/code/podtube
 rm -rf ~/.podtube/code/podtube.old
@@ -152,6 +153,10 @@ def main():
     for name in sorted(os.listdir(pkg)):
         if name.endswith(".py"):
             code[name] = open(os.path.join(pkg, name), "rb").read()
+    # the signature / n solver (ejs.py runs ejs/run.js with node; ejs/ytsolver.js is the bundle, see its header)
+    for name in sorted(os.listdir(os.path.join(pkg, "ejs"))):
+        if name.endswith((".js", ".py")):
+            code["ejs/" + name] = open(os.path.join(pkg, "ejs", name), "rb").read()
     web_tgz = tar_bytes(files, {"api.cgi": 0o755})
     code_tgz = tar_bytes(code)
     print("web %s: %d files, %.1f MB;  code: %d files, %.0f KB" % (version, len(files), len(web_tgz) / 1e6, len(code), len(code_tgz) / 1e3))

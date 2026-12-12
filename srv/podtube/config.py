@@ -27,6 +27,8 @@ DEFAULTS = {
     # a session of the media relay lives this long (YouTube's stream URLs expire after about 6 hours)
     "session_ttl": 8 * 3600,
     "default_region": "JP",
+    # node for the signature / n solver (ejs.py). Empty: ~/.local/bin/node, then the PATH.
+    "node_path": "",
 }
 
 _cfg = None
