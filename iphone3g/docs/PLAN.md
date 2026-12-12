@@ -688,3 +688,64 @@ after 5 s (73).
 - e2119a9 (the crash fix, signinsim): CI 29/29.
 - ce1374b (the chevron, the Home wait): CI failed (PTSubscriptionsController used the account notification without
   importing PTAccount.h); fixed in bedafc8. bedafc8: CI 29/29, the device build for the checks above.
+
+## Round of 2026-12-13 (afternoon): channel avatars, the seen list on refresh, the account lists, historyoff
+
+Asked: (1) Home, signed in and guest: channel avatars, as the original's channel directory does it. (2) Home refresh should
+change the videos: the shown videos go out as `seen`, with `fresh` on a pull-to-refresh. (3) Signed in, マイページ's shelf and
+rows, 履歴, 後で見る, 高く評価した動画 and 再生リスト come from the account, paged; read-only checks. (4) A rule from the
+orchestrator: playing while signed in records the play in the real account's history. Turn recording off before any playback
+test (the app had no 履歴を保存しない setting, so `ctl.py historyoff on|off` was added), and report every video that was played
+while signed in with recording on.
+
+Comparison (the original iOS 12 app; the 3G build before this round, c7c6db5; now, 725c2e6):
+
+| | original (iOS 12) | before (c7c6db5) | now (725c2e6) |
+|---|---|---|---|
+| Channel icons | ChannelDirectory: name to id and icon, learnt from the subscriptions, the history and the items; owner lookups, two in flight, newest row first, 40 pending, a failure retried after 120 s; saved | a row took the icon from its feed only; the TV rows and some web layouts had none | PTChannelDirectory with the same limits (800 names saved); the owner lookup for a shown row without an icon; the icon is drawn when it arrives |
+| Seen videos | HomeSeen: the videos shown on screen (600) plus the local history | the last 50 watched ids, sent with `fresh: NO` | PTHomeSeen: the shown rows (600) plus the local history ids, sent as `seen`; a pull-to-refresh sends `fresh: true` |
+| Refresh | FreshFeed: the seen videos are demoted; up to three more pages when fewer than 12 are new | the server got no shown list, so a refresh changed little | the same rules, done by the server (`fresh_home`) |
+| Account lists | AccountViews: FEhistory, VLWL, VLLL, FEplaylist_aggregation, paged | マイページ showed this device's history; no liked or playlist rows; the `tv` continuation sent no token | the four account pages, paged with the account's continuation (token); the shelf is the account's history when signed in |
+| History recording | PlayHistoryReporter: track start and end; a pause of 600 s after failures | the same calls | the same calls; `historyoff` (debug) stops them; a debug build starts with it on |
+
+Found by reading, then on the device:
+- The account lists never asked the account. The feed base does not load by itself, and the list controller had no first-load
+  trigger. On the device the history list showed its empty message with count 0, while the shelf (which asks explicitly)
+  had 10 items. Fixed in 44ff500 (the list loads when it appears).
+- The `tv` continuation sent no token (read in PTAPI continuation:endpoint:), so a second page of an account list would fail.
+  Fixed in 502d5de; on the device the history list grew from 15 to 45 rows (three continuation pages) in 44ff500.
+- A Home refresh sent the last 50 watched ids with `fresh: NO` (HEAD's PTHomeController).
+
+Device evidence (the real account signed in, demo off, unless stated):
+- Builds: 502d5de (CI 29/29), 44ff500 (CI 29/29), 725c2e6 (CI 29/29; deployed, and the checks below are on it unless marked).
+- Avatars, signed in (725c2e6, after scrolling): `homeAvatars` videos 23, shown 6, withAvatar 6; `channelLookups` sent 6, ok 6.
+  home-final-d.png shows the icons drawn on two cards.
+- Avatars after a refresh (725c2e6): shown 3, withAvatar 2; lookups sent 12, ok 10, error 2. The two errors are retried after
+  120 s, as designed. Their cause is not in the logs (the build logs no error code).
+- Avatars, guest (725c2e6, demo on): videos 52, shown 13, withAvatar 13; the icons came with the feed (home-guest-final.png).
+  On 502d5de the first guest screenshot showed grey placeholders, and the icons were drawn after loading (home-guest.png,
+  home-guest-b.png).
+- Refresh (725c2e6): `PTHOME refresh: top10 changed 9 of 10, shown before 0 of 10`, then `top10 changed 10 of 10, shown before
+  0 of 10`. On 44ff500: 5, 7 and 5 of 10. On 502d5de: 5 and 8 of 10. A refresh marks the cells it shows: homeDisplayed 2 to 4,
+  homeSeen 15 to 17 (44ff500).
+- Lists (44ff500): 履歴 15 items on the first page, 後で見る 15, 高く評価した動画 15, 再生リスト 2 (the system lists LL and WL).
+  履歴 paged: 15 rows, then 45 after three more pages. The shelf on マイページ: 10 items.
+- Signed out, as the demo shows it (no account request): マイページ shows this device's history; 高く評価した動画 says that a
+  sign-in is needed; 履歴 is the local list with 3 rows (demo-mypage.png, demo-liked.png, demo-history.png).
+- Crashes: none newer than PodTube3G_2026-12-12-233914 (`dev.py crashes`).
+
+Plays while signed in with recording on (for the user to remove from their YouTube history):
+- dQw4w9WgXcQ, one play, in the chevron test on 2026-12-13 (the phone's clock): started about 00:08:36 (12 s before the
+  screenshot at 00:08:48), paused with the play button at about 00:09:02, playing again at 00:09:11. Its track start is in the
+  account's history: it is the sixth entry of the first page (newest first). The five entries above it were not played by
+  this work. How the play ended is not recorded, so the track end may not have been sent.
+- No other play was made while signed in. The guest play of 2026-12-12 at 23:15 came before the sign-in was approved (about
+  23:39 on 2026-12-12: the crash report at 23:39:14 followed the approval by 1 to 3 s).
+
+Not verified (and why):
+- `historyoff` was not exercised by a playback: this round had none (read-only checks, by request). Its default is on in a debug
+  build, so no play on this phone is recorded now. The next playback test must check that `trackStarts` stays 0, that
+  `trackSkipped` counts the calls, and that the log has `PTACCOUNT track start skipped (historyoff)`.
+- Watch later and liked videos: only their first pages were read (paging was checked on history only).
+- The state's `shelf` counts the account's shelf. In the demo the shelf strip shows this device's history, while `shelf` is 0.
+- The lock-screen retest (008e290) is still the user's.

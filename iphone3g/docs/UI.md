@@ -104,11 +104,33 @@ Sign-in is the device-code flow that the server runs (`auth/device`, `auth/poll`
 - The sign-in screen (`PTSignInController`) shows the code, the page to type it on (as text, with a copy button), and waits. It polls at the server's interval, backs off on `slow_down`, and ends at approval, refusal, or expiry. Leaving the screen stops the polling; coming back polls again.
 - Tokens: `Application Support/com.podtube.iphone3g/account.plist`, mode 0600. There is no keychain on the fake-signed build. The tokens are never logged. Sign-out deletes the file and revokes the refresh token at Google (best effort).
 - While signed in, the account is used for: the home recommendations (the token goes with the home request), the likes (the watch page's like and dislike pills), the subscriptions (the subscribe pills on the watch and channel pages), Watch later, and the account's channels (merged into 登録チャンネル at sign-in). A refused write puts the local state back and shows a toast (`account.actionFailed`).
-- History: a play sends `acct/track/start` and, when it stops or ends, `acct/track/end` (only for at least 5 s watched). A guest sends nothing. The app's own history list stays local: the server has no route that reads watch history.
+- History: a play sends `acct/track/start` and, when it stops or ends, `acct/track/end` (only for at least 5 s watched). A guest sends nothing. `historyoff` (debug, see the command table) stops both calls; a debug build (the provisioning file's debug flag) starts with it on, so a test play is not recorded until `historyoff off`.
+- The lists are the account's when signed in: 履歴 and 後で見る (the menu and the shelf on マイページ), 高く評価した動画, and 再生リスト. They are read with `acct/browse` (see the Home section below). Signed out, or in the demo, 履歴 and 後で見る are this device's lists (PTLibrary), and 高く評価した動画 and 再生リスト say that a sign-in is needed.
 - The first load of Home and Shorts waits for the account: the saved sign-in is restored at launch (before the first screen), its token is refreshed first if it has to be, and then the feed is asked for with the token. A failed refresh, or no answer within 6 s, gives the guest feed. The log says `PTHOME first load as account|guest (reason)` (reasons: token, refreshed, guest, demo, refresh failed, timeout). `state` shows the mode as `homeMode`.
 - The feeds follow the account: Home and Shorts load again when the mode the account gives changes (a sign-in, a sign-out, the demo, a token that comes back after a fallback); 登録チャンネル loads again on any account change; マイページ's account block and profile card follow it while the page is on screen.
 - A sign-out in the demo only leaves the demo; the saved sign-in is kept.
 - The demo (debug only, see the command table) is for screenshots: no account requests are made.
+
+## Home: avatars, the seen list, refresh, the lists (2026-12-13)
+
+- Channel avatars. A video row takes its channel's icon from the feed when the feed has one. Otherwise it takes it from the
+  channel directory (`PTChannelDirectory`: name to id and icon, learnt from the subscriptions, the history, and every item
+  that carries an icon; 800 channels at most, kept in `channel_directory.plist`). A shown row that still has no icon is
+  asked about its video (`owner?v=`): two requests at a time, the newest row first. A request that fails, or an answer
+  without an icon, is tried again after 120 s. The icon is drawn when it arrives. A Short has no channel line, so it has
+  no icon.
+- The seen list (`PTHomeSeen`, `home_seen.plist`, 600 videos at most): a video is seen when its row's cell is about to
+  show. Every home request sends the seen ids (then the ids of the local history) as `seen`. A pull-to-refresh also sends
+  `fresh: true`: a guest gets a new visitor id, and the server moves the seen videos behind the new ones, reading up to
+  three more pages when fewer than 12 are new. The first load and the reloads on a mode change send `fresh: false`.
+- The log after each refresh: `PTHOME refresh: top10 changed N of 10, shown before M of 10` (N: the first ten videos that
+  were not in the previous first ten; M: how many of the new first ten the app had seen). `state` has `homeTop10`,
+  `homeSeen`, and `homeDisplayed` (the rows whose cells were about to show).
+- The account lists: `acct/browse` with FEhistory, VLWL, VLLL, and FEplaylist_aggregation (the pages the PWA and the
+  original use). A list loads when it appears; scrolling to its end reads the next page with the account's continuation
+  (the `tv` endpoint, which sends the token). A list that the account cannot read shows its error with a retry button.
+- The history shelf on マイページ shows the first ten items of FEhistory when signed in; signed out or in the demo it shows
+  this device's history.
 
 ## Memory and performance
 
@@ -150,7 +172,9 @@ one argument). Results go to the log as `PTCTL …` (`syslog --grep PTCTL`) and 
 | `open settings` | push the settings on the selected tab |
 | `open signin` | push the sign-in screen: it asks the server for a code and polls until the account approves, refuses, or the code expires (leaving the screen stops the polling). Nothing is signed in unless the account approves it |
 | `signinsim` | on the sign-in screen on top: the success path of an approval, with demo data (PTAccount simulateSignIn: the demo overlay, then the demo answers a moment later). No token is saved and no request is made, so a saved sign-in is untouched. The screen pops itself, as after a real approval |
-| `open list history\|later\|channels` | push a library list (the menu of マイページ) |
+| `open list history\|later\|liked\|playlists\|channels` | push a list of the マイページ menu, opened as the menu opens it: history and later are the account's when signed in, this device's when signed out; liked and playlists are the account's (signed out, they say that a sign-in is needed); channels is the local list |
+| `refreshhome` | a pull-to-refresh of the Home feed (the same as the user's pull: the seen list is sent, and `fresh` is set; the log has `PTHOME refresh: top10 changed N of 10`) |
+| `historyoff on\|off` | the account's history recording. on: no `acct/track` start or end is sent, so a play is not recorded in the account's YouTube history; each skipped call is logged (`PTACCOUNT track start\|end skipped (historyoff)`) and counted (`trackSkipped`). A debug build starts on. off: plays are recorded again |
 | `back` | pop the selected tab once |
 | `scroll DY` | scroll the top-most visible scroll view by DY points |
 | `tap ROW` | select row ROW of the visible table (section 0) |
@@ -161,7 +185,7 @@ one argument). Results go to the log as `PTCTL …` (`syslog --grep PTCTL`) and 
 | `play` / `pause` / `seek SEC` | the player (video or audio, through `PTPlayer`) |
 | `videomode on` / `videomode off` | the Settings switch 映像を再生する (off takes the picture away at once) |
 | `fullscreen on` / `fullscreen off` | the movie full screen or back (only while a video plays) |
-| `state` | write `shots/state.json`: tab, view-controller stack, audio state, time, duration, buffered, error, the current entry, rows, offset, resident memory, `account` {signedIn, demo}, `homeMode` (`account`, `guest`, or `none`: the mode of the last home request), and, when a watch page is on screen, `controlsVisible` (the transport) and `chevronVisible` (the chevron, which goes with the transport) |
+| `state` | write `shots/state.json`: tab, view-controller stack, audio state, time, duration, buffered, error, the current entry, rows, offset, resident memory, `account` {signedIn, demo}, `homeMode` (`account`, `guest`, or `none`: the mode of the last home request), and, when a watch page is on screen, `controlsVisible` (the transport) and `chevronVisible` (the chevron, which goes with the transport); `homeAvatars` {videos, shown, withAvatar}: the video rows, the rows that were shown, and the shown ones with an icon; `channelLookups` {sent, ok, none, error, pending, running}: the owner lookups; `channelDirectory`: the channels known; `homeSeen`, `homeTop10`, `homeDisplayed`: the seen list, the first ten ids of the last home page, and the rows whose cells were about to show; `accountLists` {history, later, liked, playlists}: the items of each list's first page; `accountIds`: their ids, in order; `shelf`: the items of the account's history shelf (0 when signed out or in the demo, where the shelf shows this device's history); `historyOff`, `trackStarts`, `trackEnds`, `trackSkipped`: the history recording and its track calls since launch |
 
 `tools/ctl.py` (stdlib only) sends commands from the PC over AFC2 (it needs the jailbreak, like
 `dev.py deploy`):
