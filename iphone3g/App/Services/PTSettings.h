@@ -31,6 +31,11 @@
 /* Show the video picture on the watch page when the phone can (PTPlayer). Default YES; NSUserDefaults. */
 @property (nonatomic, assign) BOOL videoEnabled;
 
+/* The baseline video (bl.py on the server) is read over plain http:// (the iPhone 3G's movie player cannot speak
+ * TLS 1.2, and the session id is the only credential the media routes take). NO: the movie reads it through the
+ * local proxy (pt_proxy, /h/<token>/...). Default YES; NSUserDefaults. */
+@property (nonatomic, assign) BOOL mediaOverHTTP;
+
 /* clientVersion of the ANDROID_VR identity (provisioning key androidVrVersion). nil = the built-in one. */
 @property (nonatomic, readonly, copy) NSString *androidVRVersion;
 

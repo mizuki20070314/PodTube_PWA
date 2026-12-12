@@ -14,6 +14,7 @@
 #define PT_DEFAULTS_MAXHEIGHT @"PTMaxHeight"
 #define PT_DEFAULTS_SELFTEST @"PTSelfTestOnLaunch"
 #define PT_DEFAULTS_VIDEO @"PTVideoEnabled"
+#define PT_DEFAULTS_MEDIAHTTP @"PTMediaOverHTTP"
 
 @implementation PTSettings {
     BOOL provisionedFlag;
@@ -65,6 +66,19 @@
 - (void)setVideoEnabled:(BOOL)on
 {
     [[NSUserDefaults standardUserDefaults] setBool:on forKey:PT_DEFAULTS_VIDEO];
+}
+
+- (BOOL)mediaOverHTTP
+{
+    if ([[NSUserDefaults standardUserDefaults] objectForKey:PT_DEFAULTS_MEDIAHTTP] == nil) {
+        return YES;
+    }
+    return [[NSUserDefaults standardUserDefaults] boolForKey:PT_DEFAULTS_MEDIAHTTP];
+}
+
+- (void)setMediaOverHTTP:(BOOL)on
+{
+    [[NSUserDefaults standardUserDefaults] setBool:on forKey:PT_DEFAULTS_MEDIAHTTP];
 }
 
 - (NSString *)androidVRVersion

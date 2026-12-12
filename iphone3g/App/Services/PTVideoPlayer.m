@@ -19,7 +19,8 @@
         movie = [[MPMoviePlayerController alloc] initWithContentURL:url];
         movie.controlStyle = MPMovieControlStyleNone;
         movie.scalingMode = MPMovieScalingModeAspectFit;
-        movie.movieSourceType = MPMovieSourceTypeFile;
+        /* the baseline rendition is an HLS playlist (.m3u8): a streaming source; the proxy's .mp4 is a file */
+        movie.movieSourceType = ([[url path] hasSuffix:@".m3u8"]) ? MPMovieSourceTypeStreaming : MPMovieSourceTypeFile;
         movie.useApplicationAudioSession = YES;
         movie.shouldAutoplay = YES;
         [nc addObserver:self selector:@selector(movieChanged:) name:MPMoviePlayerPlaybackStateDidChangeNotification

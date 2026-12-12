@@ -48,7 +48,7 @@ This file is the shared source of truth for everyone working on the port. Read i
    rendition (HLS and DASH) is Main/High profile, and the only Baseline format (itag 18) answers 403. AAC audio
    works. Phase 1 plays the **audio-only HLS rendition of the server's relay** through `MPMoviePlayerController`,
    fed by a **local HTTP proxy on 127.0.0.1** inside the app (the proxy speaks TLS 1.2 to the server).
-   Phase 2 (later, separate spike): software H.264 decode (FFmpeg's h264 decoder built for armv6) of the 144p/240p
+   Phase 2 (2026-12-12): the **server transcodes** the video to H.264 Baseline (`srv/podtube/bl.py`), and the 3G's hardware decoder plays it. The software-decode spike below is no longer planned, since no YouTube format is decodable by the 3G (see Playback). Former plan: software H.264 decode (FFmpeg's h264 decoder built for armv6) of the 144p/240p
    rendition, drawn with OpenGL ES 1.1, synced to the audio clock.
 
 ## API / SDK limits on iOS 4.2.1 (don't use these)
@@ -276,7 +276,22 @@ Verification so far:
 
 ## Playback: the video picture (phase 2, started 2026-12-12)
 
-What is built (see the files in `App/Core/pt_yt.*`, `pt_proxy.*`, `pt_thread.*`, `App/Services/PTPlayer`, `PTVideoPlayer`, `PTVideoResolver`, `PTVideoProxy`):
+**Current route (since 2026-12-12, the default path).** The 3G's decoder takes H.264 Baseline only. Measured on 4
+videos: YouTube's itag 18 is Main 3.0 too, and HLS and DASH are Main/High; the device logs
+`H264Decoder ERROR: This profile: 77, is not supported` (mediaserverd). So the server transcodes:
+`play` answers `"baseline": true` for an HLS video that is not live, and the first playlist request of the session
+starts `srv/podtube/bl.py` (one fetch process copies the <=360p H.264 and the AAC-LC audio from googlevideo into a pipe;
+one encoder makes Baseline 480x270, 500 kbps, 6 s MPEG-TS segments, an event playlist with relative names). The movie
+reads `http://<host>/podtube/api.cgi/hls/<sid>/bl/index.m3u8` (`MPMoviePlayerController`, streaming source). Plain HTTP,
+because the 3G's movie player cannot speak TLS 1.2; the session id is the only credential the media routes take. Settings
+`mediaOverHTTP` (default YES) NO sends it through `pt_proxy` instead: `/h/<token>/index.m3u8` (the proxy fetches the base
+over TLS, and the playlist's relative names resolve to `/h/<token>/<n>.ts`). The session comes from the play answer the
+audio already has (`PTAudioPlayer -playInfo`), so a video is resolved once. Limits and fallbacks: bl.py (two transcodes
+at a time, 503 for a third; 90 s without a request stops a transcode; 300 MB cap; 410 after a stop, which falls back to
+audio). The itag-18 / WEB_EMBEDDED resolve below is no longer on the default path; its code stays (`PTVideoResolver`,
+`ejs/*`, `pt_yt`).
+
+What the earlier route built (see the files in `App/Core/pt_yt.*`, `pt_proxy.*`, `pt_thread.*`, `App/Services/PTPlayer`, `PTVideoPlayer`, `PTVideoResolver`, `PTVideoProxy`):
 
 - **Resolve** (`PTVideoResolver`, on PTNet lane `PTNetLaneVideo`), since 2026-12-12 the **WEB_EMBEDDED_PLAYER**
   client (the embedded web player; yt-dlp's `web_embedded`), in four steps:

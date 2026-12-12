@@ -106,6 +106,40 @@ static int path_token(const char *path, char token[PT_PROXY_TOKEN_LEN])
     return 1;
 }
 
+/* Is path /h/<32 lowercase hex>/<index.m3u8 or <1 to 6 digits>.ts> ? If so, copies the token and the file name (the
+ * baseline rendition of a session: a base registration, see pt_proxy_register_base). */
+static int path_hls(const char *path, char token[PT_PROXY_TOKEN_LEN], char name[16])
+{
+    size_t i, n = strlen(path);
+
+    if (n < 36 + 4 || memcmp(path, "/h/", 3) != 0 || path[35] != '/') {
+        return 0;
+    }
+    for (i = 0; i < 32; i++) {
+        char c = path[3 + i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+            return 0;
+        }
+    }
+    if (strcmp(path + 36, "index.m3u8") == 0) {
+        strcpy(name, "index.m3u8");
+    } else {
+        if (n - 36 > 9 || memcmp(path + n - 3, ".ts", 3) != 0 || n - 36 - 3 == 0) {
+            return 0;
+        }
+        for (i = 36; i < n - 3; i++) {
+            if (path[i] < '0' || path[i] > '9') {
+                return 0;
+            }
+        }
+        memcpy(name, path + 36, n - 36);
+        name[n - 36] = '\0';
+    }
+    memcpy(token, path + 3, 32);
+    token[32] = '\0';
+    return 1;
+}
+
 /* Copies the URL and length of a registration into the caller's buffers. 1 if found. */
 static int registry_find(const char *token, char *url_out, size_t url_cap, int64_t *len_out)
 {
@@ -294,6 +328,7 @@ typedef struct relay {
     int client_failed;   /* a write to the player failed: the player has gone */
     int status;          /* upstream status, or the status we answered with */
     int64_t bytes;       /* body bytes written to the player */
+    const char *ctype;   /* Content-Type of the answer (NULL: video/mp4) */
 } relay;
 
 static const char *http_header(const pt_http_head *h, const char *name)
@@ -322,8 +357,8 @@ static int relay_headers(void *ctx, const pt_http_head *head)
         r->head_sent = 1;
         return 1;
     }
-    n = snprintf(buf, sizeof buf, "HTTP/1.1 %d %s\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\n",
-                 head->status, reason_of(head->status));
+    n = snprintf(buf, sizeof buf, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nAccept-Ranges: bytes\r\n",
+                 head->status, reason_of(head->status), (r->ctype != NULL) ? r->ctype : "video/mp4");
     if (head->content_length >= 0) {
         n += snprintf(buf + n, sizeof buf - (size_t)n, "Content-Length: %lld\r\n",
                       (long long)head->content_length);
@@ -394,6 +429,7 @@ static void serve(pt_socket s)
     char method[8];
     char url[PT_PROXY_MAX_URL + 1];
     char token[PT_PROXY_TOKEN_LEN];
+    char name[16];
     char range[PT_PROXY_RANGE_MAX];
     char hdr_range[PT_PROXY_RANGE_MAX + 16];
     const char *sp1;
@@ -433,7 +469,21 @@ static void serve(pt_socket s)
         log_line(method, NULL, NULL, 405, 0, pt_now_ms() - t0, "method");
         return;
     }
-    if (!path_token(path, token) || !registry_find(token, url, sizeof url, &length)) {
+    if (path_hls(path, token, name)) {
+        /* /h/<token>/index.m3u8 or /h/<token>/<n>.ts: the base of the registration plus the file name (the baseline
+         * rendition, read by the movie player through this proxy). GET only. */
+        int64_t base_len = 0;
+
+        if (is_head || !registry_find(token, url, sizeof url, &base_len) || base_len != -1
+            || strlen(url) + strlen(name) >= sizeof url) {
+            send_status(s, is_head ? 405 : 404);
+            count_answer(is_head ? 405 : 404);
+            log_line(method, token, NULL, is_head ? 405 : 404, 0, pt_now_ms() - t0, "hls-refused");
+            return;
+        }
+        strcat(url, name);
+        r.ctype = (strcmp(name, "index.m3u8") == 0) ? "application/vnd.apple.mpegurl" : "video/mp2t";
+    } else if (!path_token(path, token) || !registry_find(token, url, sizeof url, &length) || length < 0) {
         send_status(s, 404);
         count_answer(404);
         log_line(method, path_token(path, token) ? token : NULL, NULL, 404, 0, pt_now_ms() - t0, "no-such-token");
@@ -640,14 +690,15 @@ int pt_proxy_start(unsigned short *port_out)
     return rc;
 }
 
-int pt_proxy_register(const char *url, int64_t content_length, char token_out[PT_PROXY_TOKEN_LEN])
+/* content_length > 0: a file of that length (/v/<token>.mp4); -1: a base URL (/h/<token>/<name>, see path_hls). */
+static int register_any(const char *url, int64_t content_length, char token_out[PT_PROXY_TOKEN_LEN])
 {
     char tok[PT_PROXY_TOKEN_LEN];
     char *copy;
     size_t n, i, slot = 0;
     int free_slot = -1;
 
-    if (url == NULL || token_out == NULL || content_length <= 0) {
+    if (url == NULL || token_out == NULL || content_length == 0 || content_length < -1) {
         return PT_PROXY_E_PARAM;
     }
     n = strlen(url);
@@ -701,6 +752,24 @@ int pt_proxy_register(const char *url, int64_t content_length, char token_out[PT
 
     memcpy(token_out, tok, PT_PROXY_TOKEN_LEN);
     return PT_PROXY_OK;
+}
+
+int pt_proxy_register(const char *url, int64_t content_length, char token_out[PT_PROXY_TOKEN_LEN])
+{
+    if (content_length <= 0) {
+        return PT_PROXY_E_PARAM;
+    }
+    return register_any(url, content_length, token_out);
+}
+
+int pt_proxy_register_base(const char *base_url, char token_out[PT_PROXY_TOKEN_LEN])
+{
+    size_t n = (base_url != NULL) ? strlen(base_url) : 0;
+
+    if (n == 0 || base_url[n - 1] != '/') {
+        return PT_PROXY_E_PARAM;
+    }
+    return register_any(base_url, -1, token_out);
 }
 
 void pt_proxy_unregister(const char *token)

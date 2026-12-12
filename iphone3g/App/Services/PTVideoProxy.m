@@ -63,6 +63,27 @@ static void PTVideoProxyLog(const char *line)
     return [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%u/v/%s.mp4", (unsigned)port, tok]];
 }
 
+/* The baseline rendition of a session (the server's bl.py playlist, which has relative segment names): the base URL
+ * (ending in '/') is registered, and the movie reads http://127.0.0.1:<port>/h/<token>/index.m3u8. */
+- (NSURL *)URLForHLSBase:(NSString *)baseURL token:(NSString **)token
+{
+    char tok[PT_PROXY_TOKEN_LEN];
+    int rc;
+
+    if (![self start] || baseURL == nil) {
+        return nil;
+    }
+    rc = pt_proxy_register_base([baseURL UTF8String], tok);
+    if (rc != PT_PROXY_OK) {
+        NSLog(@"PTPROXY register base failed: %s", pt_proxy_strerror(rc));
+        return nil;
+    }
+    if (token != NULL) {
+        *token = [NSString stringWithUTF8String:tok];
+    }
+    return [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%u/h/%s/index.m3u8", (unsigned)port, tok]];
+}
+
 - (void)unregisterToken:(NSString *)token
 {
     if (token != nil) {

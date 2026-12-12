@@ -55,6 +55,13 @@ int pt_proxy_start(unsigned short *port_out);
  */
 int pt_proxy_register(const char *url, int64_t content_length, char token_out[PT_PROXY_TOKEN_LEN]);
 
+/*
+ * Registers a base URL (it ends with '/', e.g. https://host/api.cgi/hls/<sid>/bl/). Its files are served at
+ * /h/<token>/index.m3u8 and /h/<token>/<n>.ts (GET, Range), each fetched as base + name over TLS; the answers carry
+ * their own Content-Type (application/vnd.apple.mpegurl, video/mp2t). The movie player reads them as an HLS stream.
+ */
+int pt_proxy_register_base(const char *base_url, char token_out[PT_PROXY_TOKEN_LEN]);
+
 void pt_proxy_unregister(const char *token);
 
 void pt_proxy_get_stats(pt_proxy_stats *out);

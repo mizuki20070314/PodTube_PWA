@@ -256,6 +256,7 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
     NSString *videoId;
     NSString *title;
     NSError *error;
+    NSDictionary *playInfo;        /* the play answer of videoId (see -playInfo) */
 
     BOOL wantPlaying;
     BOOL interruptedWhilePlaying;
@@ -367,6 +368,8 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
     title = nil;
     [error release];
     error = nil;
+    [playInfo release];
+    playInfo = nil;
     seekSeconds = 0;
     segmentOrigin = 0;
     clockBase = 0;
@@ -378,8 +381,17 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
     gen = generation;
     NSLog(@"PTAUDIO load start");
     [[PTAPI shared] playVideoId:videoId done:^(NSDictionary *info, NSError *err) {
+        if (gen == generation && err == nil && info != nil) {
+            [playInfo release];
+            playInfo = [info retain];
+        }
         [self playInfoLoaded:info error:err generation:gen];
     }];
+}
+
+- (NSDictionary *)playInfo
+{
+    return playInfo;
 }
 
 - (void)play

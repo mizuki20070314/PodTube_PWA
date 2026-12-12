@@ -59,6 +59,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 /* private methods, declared here so that every call site sees them (no implicit-declaration warnings) */
 @interface PTWatchController ()
 - (void)buildHead;
+- (void)releaseTokens;
 - (void)releaseViews;
 - (void)layoutHead;
 - (void)refreshLabels;
@@ -182,14 +183,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     if (visibleCounted) {
         [PTMiniPlayer watchPageDisappeared];
     }
-    [artToken cancel];
-    [artToken release];
-    [avatarToken cancel];
-    [avatarToken release];
-    [commentToken cancel];
-    [commentToken release];
-    [commentAvatarToken cancel];
-    [commentAvatarToken release];
+    [self releaseTokens];
     [entry release];
     [videoId release];
     [playlistId release];
@@ -664,8 +658,10 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     }
 }
 
-/* Releases every header view this controller built (the table has already dropped the header). */
-- (void)releaseViews
+/* Cancels the image and comment requests and drops their tokens. Every ivar is set to nil, so calling this twice (from
+ * viewDidUnload, then from dealloc) releases nothing twice. The crash of 2026-12-12 (PTWatchController dealloc ->
+ * releaseViews, a message to a freed PTNetToken) was exactly that double release. */
+- (void)releaseTokens
 {
     [artToken cancel];
     [artToken release];
@@ -679,6 +675,12 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     [commentAvatarToken cancel];
     [commentAvatarToken release];
     commentAvatarToken = nil;
+}
+
+/* Releases every header view this controller built (the table has already dropped the header). */
+- (void)releaseViews
+{
+    [self releaseTokens];
     [artwork release];
     artwork = nil;
     [bottomStrip release];

@@ -48,6 +48,9 @@ extern NSString *const PTAudioPlayerDidFinishNotification;
 @property (nonatomic, readonly, assign) NSTimeInterval duration;
 @property (nonatomic, readonly, assign) NSTimeInterval bufferedTime;   /* end of the audio downloaded so far */
 @property (nonatomic, readonly, copy) NSString *videoId;
+/* The play answer of videoId (the server's play JSON: sid, baseline, title, duration), nil until it arrives.
+ * The video picture (PTPlayer) reads its session from here, so a video is resolved once. */
+- (NSDictionary *)playInfo;
 @property (nonatomic, readonly, copy) NSString *title;
 @property (nonatomic, readonly, retain) NSError *error;                /* set in the Failed state */
 

@@ -1,5 +1,6 @@
 /*
- * PTVideoPlayer -- one MPMoviePlayerController for one stream (the local proxy's URL). Embedded controls
+ * PTVideoPlayer -- one MPMoviePlayerController for one stream (the server's baseline playlist over HTTP, or the local
+ * proxy's /h/ URL; a .m3u8 is a streaming source, anything else a file). Embedded controls
  * are off: the watch page has its own transport. MRC, iOS 4.2.
  *
  * Only iOS 2.0 to 3.2 members are used (checked against the 4.3 SDK header): no readyForDisplay, no

@@ -5,10 +5,18 @@
  */
 #import "PTPlayer.h"
 
+#import "PTAPI.h"
+#import "PTJSON.h"
 #import "PTSettings.h"
 #import "PTVideoPlayer.h"
 #import "PTVideoProxy.h"
 #import "PTVideoResolver.h"
+
+/* The first 4 characters of a session id: the only part of it that the log and the debug state show. */
+static NSString *PTSessionPrefix(NSString *sid)
+{
+    return [sid substringToIndex:(([sid length] < 4) ? [sid length] : 4)];
+}
 
 NSString *const PTPlayerStateChangedNotification = @"PTPlayerStateChanged";
 NSString *const PTPlayerTimeNotification = @"PTPlayerTime";
@@ -21,6 +29,9 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 
 @interface PTPlayer () <PTVideoPlayerDelegate>
 - (void)startVideoAt:(NSTimeInterval)t keepPaused:(BOOL)paused;
+- (void)playInfoReady:(NSDictionary *)info error:(NSError *)e forVideo:(NSString *)vid;
+- (NSString *)hlsBaseForSession:(NSString *)sid;
+- (NSString *)movieURLForSession:(NSString *)sid;
 - (void)resolvedStream:(PTVideoStream *)s error:(NSError *)e forVideo:(NSString *)vid;
 - (void)fallbackToAudioAt:(NSTimeInterval)t reason:(NSString *)why;
 - (void)switchAudioToVideo;
@@ -45,8 +56,10 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     NSString *lastFallback;      /* why video was left, for the debug state */
     PTAudioState videoState;     /* the state while mode is video */
     PTVideoPlayer *movie;
-    NSString *movieToken;        /* the proxy registration of the movie */
-    PTNetToken *resolveToken;
+    NSString *movieToken;        /* the proxy registration of the movie (the old resolve path and /h/ over the proxy) */
+    NSString *movieDebugURL;     /* the movie's URL with the session id cut to 4 characters, for the debug state */
+    PTNetToken *playToken;       /* the server's play answer, when the audio of this video does not have it yet */
+    PTNetToken *resolveToken;    /* the old path (PTVideoResolver: itag 18 / WEB_EMBEDDED), not used by default */
     NSTimer *timer;
     BOOL started;                /* the movie has played: its first frame is on screen */
     BOOL inBackground;
@@ -320,11 +333,14 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 
 /* ---- video ---- */
 
-/* Starts the video at t: the audio stops, the stream is resolved, then the movie is made. */
+/* Starts the video at t: the audio stops, and the movie is made from the server's session of the video (the play answer
+ * the audio already has, or one new `play`). The movie reads the baseline rendition (bl.py), see playInfoReady. */
 - (void)startVideoAt:(NSTimeInterval)t keepPaused:(BOOL)paused
 {
     NSString *vid = videoId;
     PTAudioPlayer *a = [PTAudioPlayer shared];
+    NSDictionary *known = [[a playInfo] retain];
+    BOOL haveKnown = (known != nil && [[known pt_string:@"videoId"] isEqualToString:vid]);
 
     mode = PTPlayerModeVideo;
     if ([a state] != PTAudioStateIdle) {
@@ -337,12 +353,88 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     videoState = PTAudioStateLoading;
     stalledSince = 0;
     videoStartedAt = [NSDate timeIntervalSinceReferenceDate];
-    NSLog(@"PTVIDEO start %@ at %.1f s", vid, t);
-    resolveToken = [[PTVideoResolver resolveVideoId:vid done:^(PTVideoStream *s, NSError *e) {
-        [self resolvedStream:s error:e forVideo:vid];
-    }] retain];
+    NSLog(@"PTVIDEO start %@ at %.1f s (play answer: %@)", vid, t, haveKnown ? @"from the audio" : @"asked");
+    if (haveKnown) {
+        [self playInfoReady:known error:nil forVideo:vid];
+    } else {
+        playToken = [[[PTAPI shared] playVideoId:vid done:^(NSDictionary *info, NSError *e) {
+            [self playInfoReady:info error:e forVideo:vid];
+        }] retain];
+    }
+    [known release];
     [self startTimer];
     [self postState];
+}
+
+/* The play answer of the video. Its session has the baseline rendition (the server's bl.py): a playlist the movie reads
+ * directly over HTTP (or through the proxy when Settings says so). Without it the video falls back to audio. */
+- (void)playInfoReady:(NSDictionary *)info error:(NSError *)e forVideo:(NSString *)vid
+{
+    NSString *sid;
+    NSString *urlString;
+    NSURL *url;
+
+    [playToken release];
+    playToken = nil;
+    if (mode != PTPlayerModeVideo || ![vid isEqualToString:videoId]) {
+        return;                  /* an answer for a video that is no longer wanted */
+    }
+    if (e != nil || info == nil) {
+        [self fallbackToAudioAt:pendingSeek
+                         reason:[NSString stringWithFormat:@"play: %@", (e != nil) ? [e localizedDescription] : @"no answer"]];
+        return;
+    }
+    sid = [info pt_string:@"sid"];
+    if (![info pt_bool:@"baseline"] || [sid length] == 0) {
+        [self fallbackToAudioAt:pendingSeek reason:@"no baseline rendition"];
+        return;
+    }
+    if ([[PTSettings shared] mediaOverHTTP]) {
+        urlString = [self movieURLForSession:sid];
+        url = [NSURL URLWithString:urlString];
+        urlString = [urlString stringByReplacingOccurrencesOfString:sid
+                                                         withString:[PTSessionPrefix(sid) stringByAppendingString:@"..."]];
+    } else {
+        /* through the local proxy (/h/<token>/index.m3u8, which fetches the base over TLS) */
+        NSString *token = nil;
+
+        url = [[PTVideoProxy shared] URLForHLSBase:[self hlsBaseForSession:sid] token:&token];
+        [movieToken release];
+        movieToken = [token copy];
+        urlString = [url absoluteString];
+    }
+    if (url == nil) {
+        [self fallbackToAudioAt:pendingSeek reason:@"movie url"];
+        return;
+    }
+    NSLog(@"PTVIDEO baseline %@ (session %@...) via %@", vid, PTSessionPrefix(sid),
+          [[PTSettings shared] mediaOverHTTP] ? @"http" : @"proxy");
+    [movieDebugURL release];
+    movieDebugURL = [urlString copy];
+    streamDuration = [info pt_double:@"duration"];
+    [titleText release];
+    titleText = [[info pt_string:@"title"] copy];
+    movie = [[PTVideoPlayer alloc] initWithURL:url];
+    [movie setDelegate:self];
+    videoState = PTAudioStateLoading;
+    [self postState];
+}
+
+/* The directory of the session's baseline rendition, over https (the server's base URL, which ends in '/'). */
+- (NSString *)hlsBaseForSession:(NSString *)sid
+{
+    return [NSString stringWithFormat:@"%@hls/%@/bl/", [[PTSettings shared] serverURL], sid];
+}
+
+/* The movie's URL: the baseline playlist of the session, over http:// (the iPhone 3G's movie player cannot speak TLS
+ * 1.2; the session id is what the media routes take as the credential). */
+- (NSString *)movieURLForSession:(NSString *)sid
+{
+    NSString *base = [self hlsBaseForSession:sid];
+    if ([base hasPrefix:@"https://"]) {
+        base = [@"http://" stringByAppendingString:[base substringFromIndex:[@"https://" length]]];
+    }
+    return [base stringByAppendingString:@"index.m3u8"];
 }
 
 - (void)switchAudioToVideo
@@ -397,6 +489,11 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 /* Tears down the movie, its proxy registration and any pending resolution. */
 - (void)teardownMovie
 {
+    [playToken cancel];
+    [playToken release];
+    playToken = nil;
+    [movieDebugURL release];
+    movieDebugURL = nil;
     [resolveToken cancel];
     [resolveToken release];
     resolveToken = nil;
@@ -642,9 +739,11 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     [d setObject:m forKey:@"mode"];
     [d setObject:[NSNumber numberWithBool:started] forKey:@"started"];
     [d setObject:[NSNumber numberWithInt:(int)videoState] forKey:@"videoState"];
+    [d setObject:(movieDebugURL != nil ? movieDebugURL : @"") forKey:@"url"];
     if (movie != nil) {
         CGSize sz = [movie naturalSize];
 
+        [d setObject:[NSString stringWithFormat:@"%dx%d", (int)sz.width, (int)sz.height] forKey:@"naturalSize"];
         [d setObject:[NSNumber numberWithDouble:sz.width] forKey:@"naturalWidth"];
         [d setObject:[NSNumber numberWithDouble:sz.height] forKey:@"naturalHeight"];
         [d setObject:[NSNumber numberWithInt:(int)[movie loadState]] forKey:@"loadState"];

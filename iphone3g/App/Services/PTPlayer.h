@@ -1,5 +1,6 @@
 /*
- * PTPlayer -- the app's one player. It plays the video picture (PTVideoPlayer, through the local proxy)
+ * PTPlayer -- the app's one player. It plays the video picture (PTVideoPlayer: the server's baseline rendition, an
+ * HLS playlist read over HTTP, or through the local proxy's /h/ route when Settings says so)
  * when the watch page for that video is on screen and the phone can show it, and the audio
  * (PTAudioPlayer, the server's HLS relay) otherwise. Only one of the two runs at a time. MRC, iOS 4.2.
  * Main thread only.
@@ -7,7 +8,7 @@
  * Rules (docs/PLAN.md, "Playback"):
  *  - Video is wanted for the video the watch page shows, when Settings has the video switch on and the
  *    app is in the foreground. Anything else plays as audio.
- *  - A video that cannot start (no itag 18, a resolve error, no first frame in 40 s), or that the proxy
+ *  - A video that cannot start (no baseline rendition, a play error, no first frame in 40 s), or that the proxy
  *    refuses, or that stalls for 20 s, falls back to audio at the same position. So does a watch page
  *    leaving the screen, and the app going to the background (the audio then keeps playing).
  *  - States are PTAudioState values for both backends, so the UI reads one state.
