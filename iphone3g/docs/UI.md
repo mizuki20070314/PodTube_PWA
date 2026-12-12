@@ -138,10 +138,12 @@ one argument). Results go to the log as `PTCTL …` (`syslog --grep PTCTL`) and 
 | `back` | pop the selected tab once |
 | `scroll DY` | scroll the top-most visible scroll view by DY points |
 | `tap ROW` | select row ROW of the visible table (section 0) |
+| `tappicture` | the picture's tap on the watch page on screen: the same toggle of the transport as a finger on the picture (logs `PTCONTROLS show|hide (tappicture)`, and the hit-test view at the picture's top right: `tap catcher` when the catcher is above the movie) |
+| `tapplay` | the play button's action on the watch page on screen (as a finger on it): play or pause |
 | `play` / `pause` / `seek SEC` | the player (video or audio, through `PTPlayer`) |
 | `videomode on` / `videomode off` | the Settings switch 映像を再生する (off takes the picture away at once) |
 | `fullscreen on` / `fullscreen off` | the movie full screen or back (only while a video plays) |
-| `state` | write `shots/state.json`: tab, view-controller stack, audio state, time, duration, buffered, error, the current entry, rows, offset, resident memory |
+| `state` | write `shots/state.json`: tab, view-controller stack, audio state, time, duration, buffered, error, the current entry, rows, offset, resident memory, and `controlsVisible` (the watch page's transport, when a watch page is on screen) |
 
 `tools/ctl.py` (stdlib only) sends commands from the PC over AFC2 (it needs the jailbreak, like
 `dev.py deploy`):

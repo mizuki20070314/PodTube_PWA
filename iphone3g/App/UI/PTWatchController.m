@@ -77,7 +77,8 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 - (void)updateTransport;
 - (void)refreshControlsPlaying:(BOOL)playingNow;
 - (void)controlsTouched;
-- (void)setControlsShown:(BOOL)shown;
+- (void)setControlsShown:(BOOL)shown reason:(NSString *)why;
+- (void)togglePictureFor:(NSString *)reason;
 - (void)scheduleHideControls;
 - (void)cancelHideControls;
 - (void)hideTimerFired:(NSTimer *)t;
@@ -158,6 +159,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     BOOL controlsShown;          /* the transport is visible (the auto-hide while the video plays; see refreshControlsPlaying:) */
     BOOL wasPlaying;             /* the last refresh saw the video playing */
     NSTimer *hideTimer;          /* hides the transport a while after the last touch, while the video plays */
+    UIView *tapCatcher;          /* clear, over the picture: above the movie's view, below the transport (see the setup) */
 }
 
 - (id)initWithEntry:(NSDictionary *)e playlistId:(NSString *)pl
@@ -240,18 +242,26 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     videoArea.clipsToBounds = YES;
     controlsShown = YES;
     wasPlaying = NO;
-    {
-        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self
-                                                                              action:@selector(pictureTapped:)];
-        [videoArea addGestureRecognizer:tap];
-        [tap release];
-    }
 
     artwork = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, PT_ART_W, PT_ART_H)];
     artwork.backgroundColor = [PTTheme thumbPlaceholder];
     artwork.contentMode = UIViewContentModeScaleAspectFill;
     artwork.clipsToBounds = YES;
     [videoArea addSubview:artwork];
+
+    /* The tap catcher: a clear view over the whole picture. The movie's view takes the touches of its own area on this OS,
+     * so a gesture on the picture's container never fired (2026-12-12). Above the movie (which is inserted below it), below
+     * the transport and the close button, which take their touches first. */
+    tapCatcher = [[UIView alloc] initWithFrame:CGRectMake(0, 0, PT_ART_W, PT_ART_H)];
+    tapCatcher.backgroundColor = [UIColor clearColor];
+    tapCatcher.userInteractionEnabled = YES;
+    {
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                              action:@selector(pictureTapped:)];
+        [tapCatcher addGestureRecognizer:tap];
+        [tap release];
+    }
+    [videoArea addSubview:tapCatcher];
 
     /* the transport, over the picture */
     playButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
@@ -756,6 +766,8 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     [self releaseTokens];
     [artwork release];
     artwork = nil;
+    [tapCatcher release];
+    tapCatcher = nil;
     [bottomStrip release];
     bottomStrip = nil;
     [closeButton release];
@@ -1255,30 +1267,38 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 
 - (void)refreshControlsPlaying:(BOOL)playingNow
 {
-    if (!playingNow) {
-        [self cancelHideControls];
-        [self setControlsShown:YES];
-    } else if (!wasPlaying) {
-        [self setControlsShown:YES];     /* playback starts: shown, then hidden after the delay */
-        [self scheduleHideControls];
+    /* only a change of the state acts: a choice made by a tap (or the running delay) stands until the next change */
+    if (playingNow == wasPlaying) {
+        return;
     }
     wasPlaying = playingNow;
+    if (playingNow) {
+        [self setControlsShown:YES reason:@"playing"];      /* playback starts: shown, then hidden after the delay */
+        [self scheduleHideControls];
+    } else {
+        [self cancelHideControls];
+        [self setControlsShown:YES reason:@"not playing"];  /* paused, loading, buffering, failed or ended */
+    }
 }
 
 /* A touch on the transport or the picture: shown, and while the video plays the delay starts again. */
 - (void)controlsTouched
 {
-    [self setControlsShown:YES];
+    [self setControlsShown:YES reason:@"touch"];
     if (wasPlaying) {
         [self scheduleHideControls];
     }
 }
 
-- (void)setControlsShown:(BOOL)shown
+- (void)setControlsShown:(BOOL)shown reason:(NSString *)why
 {
     CGFloat a = shown ? 1.0f : 0.0f;
 
+    if (controlsShown == shown) {
+        return;
+    }
     controlsShown = shown;
+    NSLog(@"PTCONTROLS %@ (%@)", shown ? @"show" : @"hide", why);
     if (playButton == nil) {
         return;
     }
@@ -1315,26 +1335,51 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 {
     [self cancelHideControls];
     if (wasPlaying) {
-        [self setControlsShown:NO];
+        [self setControlsShown:NO reason:@"timer"];
     }
 }
 
-/* A tap on the picture toggles the transport while the video plays. A tap on a button or the seek bar is theirs. */
+/* The picture's tap (the tap catcher's gesture): the one toggle path, also used by the debug command tappicture. A tap on
+ * a button or the seek bar never gets here (they are above the catcher and take their own touches). Visible, the transport
+ * hides, whatever the state; hidden, it shows, and while the video plays the delay starts again. */
 - (void)pictureTapped:(UITapGestureRecognizer *)g
 {
-    UIView *v = [videoArea hitTest:[g locationInView:videoArea] withEvent:nil];
+    [self togglePictureFor:@"tap"];
+}
 
-    for (; v != nil && v != videoArea; v = v.superview) {
-        if ([v isKindOfClass:[UIControl class]]) {
-            return;
+- (void)togglePictureFor:(NSString *)reason
+{
+    if (controlsShown) {
+        [self cancelHideControls];
+        [self setControlsShown:NO reason:reason];
+    } else {
+        [self setControlsShown:YES reason:reason];
+        if (wasPlaying) {
+            [self scheduleHideControls];
         }
     }
-    if (controlsShown && wasPlaying) {
-        [self cancelHideControls];
-        [self setControlsShown:NO];
-    } else {
-        [self controlsTouched];
-    }
+}
+
+/* For the debug control (ctl.py tappicture, tapplay): the same paths as a finger. The hit test logs what a touch at the
+ * picture's top right reaches: the tap catcher, if it is above the movie. */
+- (void)debugTapPicture
+{
+    UIView *hit = [videoArea hitTest:CGPointMake(PT_ART_W - 16.0f, 16.0f) withEvent:nil];
+
+    NSLog(@"PTCONTROLS hit test at the picture's top right: %@", (hit == tapCatcher) ? @"tap catcher"
+          : (hit != nil ? NSStringFromClass([hit class]) : @"none"));
+    [self togglePictureFor:@"tappicture"];
+}
+
+- (void)debugTapPlay
+{
+    NSLog(@"PTCONTROLS tap play (debug)");
+    [playButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+}
+
+- (BOOL)pictureControlsVisible
+{
+    return controlsShown;
 }
 
 /* The movie's view while PTPlayer plays the video of this page: it covers the artwork. The artwork is
@@ -1355,7 +1400,11 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     if (video && placedVideo == nil) {
         v.frame = CGRectMake(0, 0, PT_ART_W, PT_ART_H);
         v.autoresizingMask = UIViewAutoresizingNone;
-        [videoArea insertSubview:v atIndex:1];
+        if (tapCatcher != nil) {
+            [videoArea insertSubview:v belowSubview:tapCatcher];     /* under the catcher: the catcher gets the picture's taps */
+        } else {
+            [videoArea insertSubview:v atIndex:1];
+        }
         placedVideo = [v retain];
     }
     artwork.hidden = video;

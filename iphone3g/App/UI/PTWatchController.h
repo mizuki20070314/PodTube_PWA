@@ -26,4 +26,10 @@
 /* Another video for a page that is already in the stack (PTRouter reuses the page instead of pushing a new one). */
 - (void)reuseForEntry:(NSDictionary *)e;
 
+/* The debug control's paths, the same as a finger: a tap on the picture (the toggle of the transport, logged as
+ * PTCONTROLS), and the play button's action. pictureControlsVisible is the transport's state (the debug state). */
+- (void)debugTapPicture;
+- (void)debugTapPlay;
+- (BOOL)pictureControlsVisible;
+
 @end

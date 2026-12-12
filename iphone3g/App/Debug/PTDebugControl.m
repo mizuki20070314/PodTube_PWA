@@ -163,6 +163,25 @@
     return [[PTRootController shared] selectedNavigation];
 }
 
+/* The watch page on screen: the top controller, or the watch page under a screen pushed over it. */
+- (PTWatchController *)visibleWatch
+{
+    UINavigationController *n = [self nav];
+    NSUInteger i;
+
+    if ([[self top] isKindOfClass:[PTWatchController class]]) {
+        return (PTWatchController *)[self top];
+    }
+    for (i = (n != nil) ? [n.viewControllers count] : 0; i > 0; i--) {
+        UIViewController *c = [n.viewControllers objectAtIndex:i - 1];
+
+        if ([c isKindOfClass:[PTWatchController class]]) {
+            return (PTWatchController *)c;
+        }
+    }
+    return nil;
+}
+
 /* The first visible view of a class, searched top-down under view (depth first). */
 - (UIView *)visibleView:(UIView *)view ofClass:(Class)cls
 {
@@ -256,6 +275,9 @@
         [d setObject:[NSNumber numberWithFloat:t.contentOffset.y] forKey:@"offset"];
     }
     [d setObject:(lastError != nil ? lastError : @"") forKey:@"lastError"];
+    if ([self visibleWatch] != nil) {
+        [d setObject:[NSNumber numberWithBool:[[self visibleWatch] pictureControlsVisible]] forKey:@"controlsVisible"];
+    }
     NSData *json = [PTJSON dataWithObject:d];
     if (json != nil) {
         [json writeToFile:[shotDir stringByAppendingPathComponent:@"state.json"] atomically:YES];
@@ -354,6 +376,22 @@
         [[PTPlayer shared] settingsChanged];
     } else if ([cmd isEqualToString:@"fullscreen"] && [w count] > 1) {
         [[PTPlayer shared] setFullscreen:[[w objectAtIndex:1] isEqualToString:@"on"]];
+    } else if ([cmd isEqualToString:@"tappicture"]) {
+        PTWatchController *watch = [self visibleWatch];
+
+        if (watch != nil) {
+            [watch debugTapPicture];
+        } else {
+            NSLog(@"PTCTL tappicture: no watch page on screen");
+        }
+    } else if ([cmd isEqualToString:@"tapplay"]) {
+        PTWatchController *watch = [self visibleWatch];
+
+        if (watch != nil) {
+            [watch debugTapPlay];
+        } else {
+            NSLog(@"PTCTL tapplay: no watch page on screen");
+        }
     } else if ([cmd isEqualToString:@"state"]) {
         [self writeState];
     } else {
