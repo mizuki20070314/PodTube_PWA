@@ -1276,6 +1276,14 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
 
 - (void)tick:(NSTimer *)t
 {
+    static unsigned int ticks = 0;
+
+    /* every 20 s, while the timer runs: whether the process runs at all in the background (no line = it is suspended) */
+    if (++ticks % 40 == 0) {
+        NSLog(@"PTAUDIO alive: state %d, time %.1f s, buffered %.1f s, %@", (int)state, [self currentTime],
+              [self bufferedTime],
+              ([[UIApplication sharedApplication] applicationState] == UIApplicationStateActive) ? @"active" : @"background");
+    }
     [[NSNotificationCenter defaultCenter] postNotificationName:PTAudioPlayerTimeNotification object:self];
 }
 
