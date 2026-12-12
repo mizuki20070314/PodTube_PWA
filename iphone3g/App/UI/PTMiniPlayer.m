@@ -12,6 +12,7 @@
 
 NSString *const PTMiniPlayerVisibilityChangedNotification = @"PTMiniPlayerVisibilityChanged";
 NSString *const PTMiniPlayerTappedNotification = @"PTMiniPlayerTapped";
+NSString *const PTMiniPlayerClosedNotification = @"PTMiniPlayerClosed";
 
 static NSInteger PTWatchPagesShown = 0;
 
@@ -102,6 +103,9 @@ CGFloat PTMiniPlayerInset(void)
 
         UITapGestureRecognizer *tap = [[[UITapGestureRecognizer alloc] initWithTarget:self
                                                                               action:@selector(barTapped:)] autorelease];
+        /* A recognized tap cancels the touches of the views under it by default: the × and ▶ then never got their own
+         * touch-up (2026-12-12, the × did nothing). The buttons keep their taps; barTapped ignores the button area. */
+        tap.cancelsTouchesInView = NO;
         [self addGestureRecognizer:tap];
 
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
@@ -188,7 +192,25 @@ CGFloat PTMiniPlayerInset(void)
 
 - (void)closeTapped
 {
+    [self closeFromReason:@"button"];
+}
+
+/* The × and the debug command closemini: the playback stops (the movie or the audio), the now-playing entry is cleared, the
+ * bar hides, and the watch page of this video that waits in a stack is released (the bar shows only while no watch page is
+ * on screen, so none of them is). The video id is copied first: stopPlayback releases the entry. */
+- (void)closeFromReason:(NSString *)why
+{
+    NSString *vid = [[[[PTNowPlaying shared] current] objectForKey:@"id"] copy];
+
+    NSLog(@"PTMINI close (%@): video %@, audio state %d", why, ([vid length] > 0 ? vid : @"none"),
+          (int)[[PTPlayer shared] state]);
     [[PTNowPlaying shared] stopPlayback];
+    if ([vid length] > 0) {
+        [[NSNotificationCenter defaultCenter] postNotificationName:PTMiniPlayerClosedNotification object:self
+                                                          userInfo:[NSDictionary dictionaryWithObject:vid forKey:@"videoId"]];
+    }
+    [vid release];
+    [self refresh];
 }
 
 - (void)barTapped:(UITapGestureRecognizer *)gesture

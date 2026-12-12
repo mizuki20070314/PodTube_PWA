@@ -1382,6 +1382,11 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     return controlsShown;
 }
 
+- (NSString *)pageVideoId
+{
+    return videoId;
+}
+
 /* The movie's view while PTPlayer plays the video of this page: it covers the artwork. The artwork is
  * the picture otherwise. The badge says "audio only" when the video is wanted but not playing. */
 - (void)placeVideo:(PTPlayer *)a

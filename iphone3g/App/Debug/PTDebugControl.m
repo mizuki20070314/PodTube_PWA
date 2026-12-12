@@ -20,6 +20,7 @@
 #import "../UI/PTSearchController.h"
 #import "../UI/PTSettingsController.h"
 #import "../UI/PTWatchController.h"
+#import "../UI/PTMiniPlayer.h"
 #import "../UI/PTLibraryListController.h"
 #import "../UI/PTFeedController.h"
 
@@ -376,6 +377,8 @@
         [[PTPlayer shared] settingsChanged];
     } else if ([cmd isEqualToString:@"fullscreen"] && [w count] > 1) {
         [[PTPlayer shared] setFullscreen:[[w objectAtIndex:1] isEqualToString:@"on"]];
+    } else if ([cmd isEqualToString:@"closemini"]) {
+        [[PTMiniPlayer shared] closeFromReason:@"closemini"];
     } else if ([cmd isEqualToString:@"tappicture"]) {
         PTWatchController *watch = [self visibleWatch];
 

@@ -32,4 +32,7 @@
 - (void)debugTapPlay;
 - (BOOL)pictureControlsVisible;
 
+/* The video this page shows (nil before one is set). The mini bar's × uses it to release the page. */
+- (NSString *)pageVideoId;
+
 @end

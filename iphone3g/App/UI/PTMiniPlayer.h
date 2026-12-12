@@ -9,6 +9,7 @@
 
 extern NSString *const PTMiniPlayerVisibilityChangedNotification;   /* the bar was shown or hidden */
 extern NSString *const PTMiniPlayerTappedNotification;
+extern NSString *const PTMiniPlayerClosedNotification;       /* the bar's × (userInfo videoId): the watch pages of it go */
 
 /* The space the lists keep free at the bottom: PT_MINI_HEIGHT while the bar shows, else 0. */
 CGFloat PTMiniPlayerInset(void);
@@ -23,5 +24,9 @@ CGFloat PTMiniPlayerInset(void);
 
 /* Shows or hides the bar for the current audio state. Called on every change that matters. */
 - (void)refresh;
+
+/* The × (and the debug command closemini): stops the playback, clears the now-playing entry and hides the bar. reason goes
+ * to the log as PTMINI close (reason). */
+- (void)closeFromReason:(NSString *)why;
 
 @end

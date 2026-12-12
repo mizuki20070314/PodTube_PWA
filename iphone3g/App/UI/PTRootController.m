@@ -29,6 +29,7 @@ static PTRootController *PTRootInstance = nil;
 - (void)disappearTop:(UINavigationController *)nav;
 - (void)layoutChromeFor:(UIViewController *)top animated:(BOOL)animated;
 - (void)miniPlayerTapped:(NSNotification *)note;
+- (void)miniPlayerClosed:(NSNotification *)note;
 - (void)languageChanged:(NSNotification *)note;
 - (PTWatchController *)watchOnTop;
 - (void)setWatchOnScreen:(PTWatchController *)w;
@@ -61,6 +62,8 @@ static PTRootController *PTRootInstance = nil;
         [self addTabWithRoot:[[[PTLibraryController alloc] init] autorelease]];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(miniPlayerTapped:)
                                                      name:PTMiniPlayerTappedNotification object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(miniPlayerClosed:)
+                                                     name:PTMiniPlayerClosedNotification object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(languageChanged:)
                                                      name:PTUILanguageChangedNotification object:nil];
     }
@@ -377,6 +380,40 @@ static PTRootController *PTRootInstance = nil;
     }
     if ([self topController] != nil) {
         [PTRouter openCurrentWatchFrom:[self topController]];
+    }
+}
+
+/* The mini bar was closed (its ×): the watch pages of that video that wait in the stacks go too. A page that is on screen,
+ * or the top of a stack, is never touched: the bar shows only while no watch page is on screen. */
+- (void)miniPlayerClosed:(NSNotification *)note
+{
+    NSString *vid = [[note userInfo] objectForKey:@"videoId"];
+    NSUInteger i, j;
+
+    if ([vid length] == 0) {
+        return;
+    }
+    for (i = 0; i < [navs count]; i++) {
+        UINavigationController *nav = [navs objectAtIndex:i];
+        NSMutableArray *keep = [NSMutableArray arrayWithArray:nav.viewControllers];
+        BOOL changed = NO;
+
+        if ([keep count] < 2) {
+            continue;
+        }
+        for (j = [keep count] - 1; j > 0; j--) {          /* not the root of the tab, not the top */
+            UIViewController *vc = [keep objectAtIndex:j - 1];
+
+            if ([vc isKindOfClass:[PTWatchController class]]
+                && [[(PTWatchController *)vc pageVideoId] isEqualToString:vid]) {
+                [keep removeObjectAtIndex:j - 1];
+                changed = YES;
+            }
+        }
+        if (changed) {
+            NSLog(@"PTMINI released the watch page of %@ in tab %d", vid, (int)i);
+            [nav setViewControllers:keep animated:NO];
+        }
     }
 }
 
