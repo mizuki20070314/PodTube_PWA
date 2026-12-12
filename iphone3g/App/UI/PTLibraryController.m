@@ -133,10 +133,18 @@
     CGContextFillPath(ctx);
     UIImage *person = [PTIcon imageNamed:@"person" size:28 color:[PTTheme secondaryText]];
     [person drawInRect:CGRectMake(16 + 10, 16 + 10, 28, 28)];
+    /* a signed-in account shows its name, and its handle in place of the local note; a guest sees the local note */
+    BOOL signedHere = [[PTAccount shared] signedIn];
+    NSString *cardTitle = signedHere ? [[PTAccount shared] profileName] : PTStr(@"library.guest");
+    NSString *cardNote = signedHere ? [[PTAccount shared] profileHandle] : PTStr(@"library.localNote");
+
+    if (signedHere && [cardTitle length] == 0) {
+        cardTitle = PTStr(@"account.signedIn");
+    }
     [[PTTheme text] set];
-    [PTStr(@"library.guest") drawAtPoint:CGPointMake(76, 22) withFont:[UIFont boldSystemFontOfSize:16.0]];
+    [cardTitle drawAtPoint:CGPointMake(76, 22) withFont:[UIFont boldSystemFontOfSize:16.0]];
     [[PTTheme secondaryText] set];
-    [PTStr(@"library.localNote") drawInRect:CGRectMake(76, 44, 228, 30) withFont:[PTTheme metaFont]
+    [cardNote drawInRect:CGRectMake(76, 44, 228, 30) withFont:[PTTheme metaFont]
                               lineBreakMode:UILineBreakModeWordWrap];
 
     /* the heading of the shelf */
@@ -301,6 +309,7 @@
 
     box.backgroundColor = [PTTheme background];
     header.frame = CGRectMake(0, ah, w, header.frame.size.height);
+    [header setNeedsDisplay];
     [box addSubview:block];
     [box addSubview:header];
     return box;
