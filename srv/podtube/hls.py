@@ -120,6 +120,11 @@ def purge():
                 pass
     except OSError:
         pass
+    try:                                    # the baseline transcodes (cache/bl/<sid>) go with their sessions
+        from . import bl
+        bl.purge()
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------------------------------------------------------------

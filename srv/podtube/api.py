@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-from . import VERSION, account, config, ejs, hls, parsers, yt
+from . import VERSION, account, bl, config, ejs, hls, parsers, yt
 from .innertube import InnerTube, InnerTubeError
 from .util import HttpError, format_duration, is_video_id, parse_json, request, ssl_context
 
@@ -339,6 +339,7 @@ def r_play(req, it):
         "storyboardSpec": info["storyboardSpec"], "client": info.get("client", ""),
         "sizes": [{"height": h, "bytes": max([f["contentLength"] for f in info["videoFormats"] if f["height"] == h] or [0]) + best_audio}
                   for h in heights],
+        "baseline": bl.offered(info),
     }
 
 
@@ -587,6 +588,9 @@ _AV_PATH = re.compile(r"^/av/([A-Za-z0-9_-]{16,48})$")
 
 def serve_hls(req, out):
     m = _HLS_PATH.match(req.path)
+    if m is None:
+        respond_error(out, req, "notfound", "no such media", 404)
+        return
     sid, rest = m.group(1), m.group(2)
     sess = hls.load(sid)
     if sess is None:
@@ -595,6 +599,9 @@ def serve_hls(req, out):
     base = "%s/hls/%s" % (req.script, sid)
     ua = sess["ua"]
     try:
+        if rest.startswith("bl/"):                            # the baseline rendition (bl.py): its own errors
+            bl.serve(req, out, sess, sid, rest[3:])
+            return
         if rest == "master.m3u8":
             qhl = req.query.get("hl", "")
             if not re.match(r"^[a-z]{2,3}(-[A-Za-z]{2,4})?$", qhl):      # a <video> element cannot send the X-PT-Hl header

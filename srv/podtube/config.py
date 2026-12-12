@@ -29,6 +29,12 @@ DEFAULTS = {
     "default_region": "JP",
     # node for the signature / n solver (ejs.py). Empty: ~/.local/bin/node, then the PATH.
     "node_path": "",
+    # ffmpeg with libx264 for the baseline rendition of the video picture (bl.py): the Immich build on the Sakura host
+    # (7.1.5). The one on the PATH (~/.local/bin/ffmpeg, 6.1.1) has no libx264. Empty or missing: no baseline offered.
+    "ffmpeg_path": "~/opt/immich/ffmpeg/bin/ffmpeg",
+    # the fetch process of the baseline transcode: reads the upstream HLS over https (the Immich build has no TLS) and
+    # copies it into an MPEG-TS on a pipe (bl.py). The 6.1.1 build on the Sakura host has TLS.
+    "ffmpeg_fetch_path": "~/.local/bin/ffmpeg",
 }
 
 _cfg = None

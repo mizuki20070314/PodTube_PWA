@@ -28,6 +28,10 @@ def write_dev_config():
     os.makedirs(HOME, exist_ok=True)
     key = os.environ.get("PT_KEY", "")
     cfg = {"require_key": bool(key), "access_key": key}
+    if os.environ.get("PT_FFMPEG"):                 # an ffmpeg with libx264 for the baseline rendition (bl.py)
+        cfg["ffmpeg_path"] = os.environ["PT_FFMPEG"]
+    if os.environ.get("PT_FFMPEG_FETCH"):           # the fetch process of bl.py: an ffmpeg with TLS (the same one here)
+        cfg["ffmpeg_fetch_path"] = os.environ["PT_FFMPEG_FETCH"]
     with open(os.path.join(HOME, "config.json"), "w") as f:
         json.dump(cfg, f)
 
