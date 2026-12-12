@@ -96,6 +96,17 @@ Plists in `…/Library/Application Support/com.podtube.iphone3g/` (`PTLibrary`):
 `/Applications`), so the path is the user's Application Support folder. The bundle is never written to. The access
 key stays in PTSettings (NSUserDefaults, or the provisioning file).
 
+## Account (Google sign-in)
+
+Sign-in is the device-code flow that the server runs (`auth/device`, `auth/poll`). The app never sees the Google password.
+
+- マイページ has the account block on top, and Settings has the account section first. A guest sees the sign-in; a signed-in user sees the name and the sign-out.
+- The sign-in screen (`PTSignInController`) shows the code, the page to type it on (as text, with a copy button), and waits. It polls at the server's interval, backs off on `slow_down`, and ends at approval, refusal, or expiry. Leaving the screen stops the polling; coming back polls again.
+- Tokens: `Application Support/com.podtube.iphone3g/account.plist`, mode 0600. There is no keychain on the fake-signed build. The tokens are never logged. Sign-out deletes the file and revokes the refresh token at Google (best effort).
+- While signed in, the account is used for: the home recommendations (the token goes with the home request), the likes (the watch page's like and dislike pills), the subscriptions (the subscribe pills on the watch and channel pages), Watch later, and the account's channels (merged into 登録チャンネル at sign-in). A refused write puts the local state back and shows a toast (`account.actionFailed`).
+- History: a play sends `acct/track/start` and, when it stops or ends, `acct/track/end` (only for at least 5 s watched). A guest sends nothing. The app's own history list stays local: the server has no route that reads watch history.
+- The demo (debug only, see the command table) is for screenshots: no account requests are made.
+
 ## Memory and performance
 
 - Full-width thumbnails are decoded at exactly 320×180 (PTImageCache), Shorts at 96×171, the card avatars at 36,
@@ -134,12 +145,15 @@ one argument). Results go to the log as `PTCTL …` (`syslog --grep PTCTL`) and 
 | `open channel ID` / `open playlist ID` | push a channel or playlist page |
 | `open search TEXT` | push the search screen on the selected tab and search (or open the link) |
 | `open settings` | push the settings on the selected tab |
+| `open signin` | push the sign-in screen: it asks the server for a code and polls until the account approves, refuses, or the code expires (leaving the screen stops the polling). Nothing is signed in unless the account approves it |
 | `open list history\|later\|channels` | push a library list (the menu of マイページ) |
 | `back` | pop the selected tab once |
 | `scroll DY` | scroll the top-most visible scroll view by DY points |
 | `tap ROW` | select row ROW of the visible table (section 0) |
 | `tappicture` | the picture's tap on the watch page on screen: the same toggle of the transport as a finger on the picture (logs `PTCONTROLS show|hide (tappicture)`, and the hit-test view at the picture's top right: `tap catcher` when the catcher is above the movie) |
 | `tapplay` | the play button's action on the watch page on screen (as a finger on it): play or pause |
+| `closemini` | the mini bar's × (as a finger on it): the playback stops, the bar goes, and the watch pages of that video leave the stacks (logs `PTMINI close (closemini)`) |
+| `demoaccount on` / `demoaccount off` | the debug demo account: a demo name and three demo channels, no account requests, memory only (not kept after a restart). Off removes the demo channels. The state JSON shows `account` {signedIn, demo} |
 | `play` / `pause` / `seek SEC` | the player (video or audio, through `PTPlayer`) |
 | `videomode on` / `videomode off` | the Settings switch 映像を再生する (off takes the picture away at once) |
 | `fullscreen on` / `fullscreen off` | the movie full screen or back (only while a video plays) |

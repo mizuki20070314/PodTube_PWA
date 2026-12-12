@@ -122,6 +122,14 @@ static id PTAPIResult(PTNetResponse *r, NSError **err)
     return json;
 }
 
+/* The answer of an account call as a dictionary, with the call's error. (A C function: it stays outside @implementation.) */
+static void PTCallDictionary(PTAPIDictionaryBlock callback, id json, NSError *error)
+{
+    if (callback) {
+        callback(PTAsDict(json), error);
+    }
+}
+
 static NSString *PTNumberString(NSInteger value)
 {
     return [NSString stringWithFormat:@"%ld", (long)value];
@@ -492,14 +500,6 @@ static PTFeed *PTFeedFromComments(NSDictionary *page)
 }
 
 /* ---- the account (the server's auth/* routes, and the acct/* routes that take the account's token) ---- */
-
-/* The answer of a call as a dictionary, with the call's error. */
-static void PTCallDictionary(PTAPIDictionaryBlock callback, id json, NSError *error)
-{
-    if (callback) {
-        callback(PTAsDict(json), error);
-    }
-}
 
 - (PTNetToken *)deviceCodeDone:(PTAPIDictionaryBlock)done
 {
