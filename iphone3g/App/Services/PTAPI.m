@@ -58,6 +58,13 @@ static NSDictionary *PTAsDict(id json)
     return [json isKindOfClass:[NSDictionary class]] ? (NSDictionary *)json : nil;
 }
 
+/* A string of a dictionary, never nil (dictionaryWithObjectsAndKeys: stops at a nil value). */
+static NSString *PTAPIText(NSDictionary *d, NSString *key)
+{
+    NSString *s = [d pt_string:key];
+    return (s != nil) ? s : @"";
+}
+
 /* Runs on the lane's thread: the answer as a parsed JSON object, or the error it means. */
 static id PTAPIResult(PTNetResponse *r, NSError **err)
 {
@@ -223,9 +230,88 @@ static NSString *PTNumberString(NSInteger value)
     }];
 }
 
+/* A comments answer as a feed: one "comment" item per comment, and the continuation of the page. */
+static PTFeed *PTFeedFromComments(NSDictionary *page)
+{
+    NSArray *raw = [page pt_array:@"comments"];
+    NSMutableArray *items = [NSMutableArray arrayWithCapacity:(raw != nil ? [raw count] : 0)];
+    NSUInteger i;
+
+    for (i = 0; raw != nil && i < [raw count]; i++) {
+        NSDictionary *d = [raw pt_dictAt:i];
+        if (d != nil) {
+            PTFeedItem *item = [[[PTFeedItem alloc] init] autorelease];
+            item.type = @"comment";
+            item.comment = [PTComment commentWithDictionary:d];
+            [items addObject:item];
+        }
+    }
+    PTFeed *feed = [[[PTFeed alloc] init] autorelease];
+    feed.items = items;
+    feed.continuation = [page pt_string:@"continuation"];
+    feed.endpoint = @"comments";
+    return feed;
+}
+
+- (PTNetToken *)commentsPage:(NSString *)token done:(PTAPIFeedBlock)done
+{
+    PTAPIFeedBlock callback = [[done copy] autorelease];
+    NSDictionary *body = [NSDictionary dictionaryWithObject:(token ? token : @"") forKey:@"token"];
+    return [self callMethod:@"POST" route:@"comments" query:nil body:body done:^(id json, NSError *error) {
+        if (callback) {
+            callback(error ? nil : PTFeedFromComments(PTAsDict(json)), error);
+        }
+    }];
+}
+
+- (PTNetToken *)subscriptionsFeed:(NSArray *)channels done:(PTAPIFeedBlock)done
+{
+    PTAPIFeedBlock callback = [[done copy] autorelease];
+    NSMutableArray *list = [NSMutableArray arrayWithCapacity:[channels count]];
+    NSUInteger i;
+
+    for (i = 0; channels != nil && i < [channels count] && i < 40; i++) {
+        NSDictionary *c = [channels objectAtIndex:i];
+        if ([c isKindOfClass:[NSDictionary class]]) {
+            [list addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                             PTAPIText(c, @"id"), @"id", PTAPIText(c, @"name"), @"name",
+                             PTAPIText(c, @"avatar"), @"avatar", nil]];
+        }
+    }
+    NSDictionary *body = [NSDictionary dictionaryWithObject:list forKey:@"channels"];
+    return [self callMethod:@"POST" route:@"subsfeed" query:nil body:body done:^(id json, NSError *error) {
+        NSArray *raw = [PTAsDict(json) pt_array:@"videos"];
+        NSMutableArray *items = [NSMutableArray arrayWithCapacity:(raw != nil ? [raw count] : 0)];
+        NSUInteger j;
+
+        if (callback == nil) {
+            return;
+        }
+        if (error != nil) {
+            callback(nil, error);
+            return;
+        }
+        for (j = 0; raw != nil && j < [raw count]; j++) {
+            NSDictionary *d = [raw pt_dictAt:j];
+            if (d != nil) {
+                PTFeedItem *item = [[[PTFeedItem alloc] init] autorelease];
+                item.type = @"video";
+                item.video = [PTVideo videoWithDictionary:d];
+                [items addObject:item];
+            }
+        }
+        PTFeed *feed = [[[PTFeed alloc] init] autorelease];
+        feed.items = items;
+        callback(feed, nil);
+    }];
+}
+
 - (PTNetToken *)continuation:(NSString *)token endpoint:(NSString *)endpoint done:(PTAPIFeedBlock)done
 {
     PTAPIFeedBlock callback = [[done copy] autorelease];
+    if ([endpoint isEqualToString:@"comments"]) {
+        return [self commentsPage:token done:done];
+    }
     NSDictionary *body = [NSDictionary dictionaryWithObjectsAndKeys:(token ? token : @""), @"token",
                           (endpoint ? endpoint : @"browse"), @"endpoint", nil];
     return [self callMethod:@"POST" route:@"continuation" query:nil body:body done:^(id json, NSError *error) {

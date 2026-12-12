@@ -39,7 +39,21 @@
 + (PTPlaylistRef *)playlistWithDictionary:(NSDictionary *)dict;
 @end
 
-/* One entry of a feed. type is "video", "channel", "playlist", "shorts" or "text". */
+/* A comment of a video (the comments screen and the teaser on the watch page). */
+@interface PTComment : NSObject
+@property (nonatomic, copy) NSString *commentId;
+@property (nonatomic, copy) NSString *author;
+@property (nonatomic, copy) NSString *avatar;          /* image URL */
+@property (nonatomic, copy) NSString *text;
+@property (nonatomic, copy) NSString *published;       /* "3 years ago" as shown */
+@property (nonatomic, copy) NSString *likes;           /* "1.2K" as shown, may be empty */
+@property (nonatomic, assign) BOOL isOwner;
+@property (nonatomic, assign) BOOL isPinned;
+@property (nonatomic, assign) NSInteger replyCount;
++ (PTComment *)commentWithDictionary:(NSDictionary *)dict;
+@end
+
+/* One entry of a feed. type is "video", "channel", "playlist", "shorts", "text" or "comment". */
 @interface PTFeedItem : NSObject
 @property (nonatomic, copy) NSString *type;
 @property (nonatomic, retain) PTVideo *video;          /* type "video" */
@@ -47,6 +61,7 @@
 @property (nonatomic, retain) PTPlaylistRef *playlist; /* type "playlist" */
 @property (nonatomic, retain) NSArray *videos;         /* type "shorts": PTVideo objects */
 @property (nonatomic, copy) NSString *text;            /* type "text" */
+@property (nonatomic, retain) PTComment *comment;      /* type "comment" */
 + (PTFeedItem *)itemWithDictionary:(NSDictionary *)dict;
 @end
 

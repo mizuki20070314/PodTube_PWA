@@ -23,7 +23,8 @@
 
 #define PT_FEED_MAX_ROWS 200
 
-@interface PTFeedController : UIViewController <UITableViewDataSource, UITableViewDelegate, UIScrollViewDelegate>
+@interface PTFeedController : UIViewController <UITableViewDataSource, UITableViewDelegate, UIScrollViewDelegate,
+                                              UIActionSheetDelegate>
 
 @property (nonatomic, readonly, retain) UITableView *table;
 @property (nonatomic, readonly, retain) NSMutableArray *rows;      /* PTListRow */

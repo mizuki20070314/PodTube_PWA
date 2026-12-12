@@ -5,23 +5,205 @@
 
 #import "../Library/PTLibrary.h"
 #import "../Services/PTModels.h"
-#import "PTListRow.h"
+#import "PTIcon.h"
+#import "PTLibraryListController.h"
+#import "PTRouter.h"
+#import "PTSettingsController.h"
 #import "PTStrings.h"
+#import "PTStripView.h"
 #import "PTTheme.h"
 
-#define PT_LIB_HEAD_H 44.0
+#define PT_LIB_W 320.0
+#define PT_LIB_HEAD_Y 88.0            /* the heading "履歴" and the link すべて表示 */
+#define PT_LIB_STRIP_Y 116.0
+#define PT_LIB_MENU_ROW_H 52.0
+#define PT_LIB_SHELF_MAX 10           /* the newest history entries on the shelf */
+
+#define PT_LIB_MENU_HISTORY 0
+#define PT_LIB_MENU_LATER 1
+#define PT_LIB_MENU_CHANNELS 2
+#define PT_LIB_MENU_SETTINGS 3
+#define PT_LIB_MENU_COUNT 4
+
+@protocol PTLibraryHeaderDelegate <NSObject>
+- (void)libraryHeaderMenu:(NSInteger)row;
+- (void)libraryHeaderHistoryAll;
+- (void)libraryHeaderHistoryItem:(NSInteger)index;
+@end
+
+/* The header of the library tab: everything above the list. One view draws the profile, the heading and the
+ * menu rows; the shelf is a strip (a subview). Its taps are hit-tested here. */
+@interface PTLibraryHeaderView : UIView <PTStripDelegate>
+{
+    PTStripView *shelf;
+    BOOL hasHistory;
+}
+@property (nonatomic, assign) id<PTLibraryHeaderDelegate> libraryDelegate;   /* assign: the controller clears it */
+- (void)setHistory:(NSArray *)items;
+/* Lays the header out; returns its height. */
+- (CGFloat)layout;
+@end
+
+@implementation PTLibraryHeaderView
+
+@synthesize libraryDelegate;
+
+- (id)initWithFrame:(CGRect)frame
+{
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.opaque = YES;
+        self.backgroundColor = [PTTheme background];
+        shelf = [[PTStripView alloc] initWithFrame:CGRectMake(0, PT_LIB_STRIP_Y, PT_LIB_W, 130)];
+        shelf.mode = PTStripVideos;
+        shelf.stripDelegate = self;
+        shelf.hidden = YES;
+        [self addSubview:shelf];
+    }
+    return self;
+}
+
+- (void)dealloc
+{
+    shelf.stripDelegate = nil;
+    [shelf clear];
+    [shelf release];
+    [super dealloc];
+}
+
+- (void)setHistory:(NSArray *)items
+{
+    hasHistory = [items count] > 0;
+    [shelf setItems:items];
+    shelf.hidden = !hasHistory;
+}
+
+- (CGFloat)layout
+{
+    CGFloat menuTop = hasHistory ? PT_LIB_STRIP_Y + 130 + 8 : PT_LIB_STRIP_Y;
+    CGFloat h = menuTop + PT_LIB_MENU_COUNT * PT_LIB_MENU_ROW_H + 8;
+
+    shelf.frame = CGRectMake(0, PT_LIB_STRIP_Y, PT_LIB_W, 130);
+    self.frame = CGRectMake(0, 0, PT_LIB_W, h);
+    [self setNeedsDisplay];
+    return h;
+}
+
+- (CGFloat)menuTop
+{
+    return hasHistory ? PT_LIB_STRIP_Y + 130 + 8 : PT_LIB_STRIP_Y;
+}
+
+- (NSString *)menuTitle:(NSInteger)i
+{
+    switch (i) {
+        case PT_LIB_MENU_HISTORY: return PTStr(@"library.history");
+        case PT_LIB_MENU_LATER: return PTStr(@"library.watchLater");
+        case PT_LIB_MENU_CHANNELS: return PTStr(@"tab.subs");
+        default: return PTStr(@"tab.settings");
+    }
+}
+
+- (NSString *)menuIcon:(NSInteger)i
+{
+    switch (i) {
+        case PT_LIB_MENU_HISTORY: return @"history";
+        case PT_LIB_MENU_LATER: return @"watch_later_outline";
+        case PT_LIB_MENU_CHANNELS: return @"subscriptions_outline";
+        default: return @"settings";
+    }
+}
+
+- (void)drawRect:(CGRect)rect
+{
+    CGFloat menuTop = [self menuTop];
+    CGFloat y;
+    NSInteger i;
+    CGRect avatar = CGRectMake(16, 16, 48, 48);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+
+    [[PTTheme background] setFill];
+    UIRectFill(self.bounds);
+
+    /* the profile: the local account (no sign-in): a round grey avatar with the person icon */
+    [[PTTheme surface] setFill];
+    CGContextAddEllipseInRect(ctx, avatar);
+    CGContextFillPath(ctx);
+    UIImage *person = [PTIcon imageNamed:@"person" size:28 color:[PTTheme secondaryText]];
+    [person drawInRect:CGRectMake(16 + 10, 16 + 10, 28, 28)];
+    [[PTTheme text] set];
+    [PTStr(@"library.guest") drawAtPoint:CGPointMake(76, 22) withFont:[UIFont boldSystemFontOfSize:16.0]];
+    [[PTTheme secondaryText] set];
+    [PTStr(@"library.localNote") drawInRect:CGRectMake(76, 44, 228, 30) withFont:[PTTheme metaFont]
+                              lineBreakMode:UILineBreakModeWordWrap];
+
+    /* the heading of the shelf */
+    if (hasHistory) {
+        [[PTTheme text] set];
+        [PTStr(@"library.history") drawAtPoint:CGPointMake(16, PT_LIB_HEAD_Y + 2)
+                                      withFont:[UIFont boldSystemFontOfSize:18.0]];
+        [[PTTheme link] set];
+        [PTStr(@"library.seeAll") drawInRect:CGRectMake(200, PT_LIB_HEAD_Y + 4, 104, 18)
+                                    withFont:[UIFont boldSystemFontOfSize:13.0]
+                               lineBreakMode:UILineBreakModeTailTruncation alignment:UITextAlignmentRight];
+    }
+
+    /* the menu rows: icon, title, chevron, a divider */
+    for (i = 0; i < PT_LIB_MENU_COUNT; i++) {
+        y = menuTop + i * PT_LIB_MENU_ROW_H;
+        UIImage *icon = [PTIcon imageNamed:[self menuIcon:i] size:24 color:[PTTheme text]];
+        UIImage *chevron = [PTIcon imageNamed:@"chevron_right" size:18 color:[PTTheme secondaryText]];
+        if (icon != nil) {
+            [icon drawInRect:CGRectMake(16, y + 14, 24, 24)];
+        }
+        [[PTTheme text] set];
+        [[self menuTitle:i] drawAtPoint:CGPointMake(56, y + 16) withFont:[UIFont systemFontOfSize:16.0]];
+        if (chevron != nil) {
+            [chevron drawInRect:CGRectMake(PT_LIB_W - 34, y + 17, 18, 18)];
+        }
+        [[PTTheme divider] setFill];
+        UIRectFill(CGRectMake(0, y + PT_LIB_MENU_ROW_H - 1, PT_LIB_W, 1));
+    }
+}
+
+- (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event
+{
+    UITouch *t = [touches anyObject];
+    CGPoint p;
+    CGFloat menuTop = [self menuTop];
+    NSInteger i;
+
+    if (t == nil) {
+        return;
+    }
+    p = [t locationInView:self];
+    if (hasHistory && p.y >= PT_LIB_HEAD_Y - 8 && p.y < PT_LIB_HEAD_Y + 26 && p.x >= 180) {
+        [libraryDelegate libraryHeaderHistoryAll];
+        return;
+    }
+    if (p.y >= menuTop) {
+        i = (NSInteger)((p.y - menuTop) / PT_LIB_MENU_ROW_H);
+        if (i >= 0 && i < PT_LIB_MENU_COUNT) {
+            [libraryDelegate libraryHeaderMenu:i];
+        }
+    }
+}
+
+- (void)stripView:(PTStripView *)strip didSelectIndex:(NSInteger)index
+{
+    [libraryDelegate libraryHeaderHistoryItem:index];
+}
+
+@end
 
 /* private methods, declared here so that every call site sees them (no implicit-declaration warnings) */
-@interface PTLibraryController ()
-- (void)buildHead;
-- (void)reloadLibrary;
+@interface PTLibraryController () <PTLibraryHeaderDelegate>
+- (void)libraryChanged:(NSNotification *)note;
+- (void)reloadHeader;
 @end
 
 @implementation PTLibraryController {
-    NSInteger segment;
-    UIView *head;
-    UISegmentedControl *segmentControl;
-    UIBarButtonItem *editItem;
+    PTLibraryHeaderView *header;
 }
 
 - (id)init
@@ -31,7 +213,7 @@
         self.title = PTStr(@"tab.library");
         self.pullToRefresh = NO;
         self.paginates = NO;
-        segment = PTLibraryHistory;
+        self.emptyMessage = @"";
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(libraryChanged:)
                                                      name:PTLibraryChangedNotification object:nil];
     }
@@ -41,135 +223,96 @@
 - (void)dealloc
 {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    [editItem release];
-    [head release];
+    header.libraryDelegate = nil;
+    [header release];
     [super dealloc];
-}
-
-- (void)buildHead
-{
-    head = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, PT_LIB_HEAD_H)];
-    head.backgroundColor = [PTTheme background];
-    segmentControl = [[UISegmentedControl alloc] initWithItems:
-                      [NSArray arrayWithObjects:PTStr(@"library.history"), PTStr(@"library.watchLater"),
-                       PTStr(@"library.channels"), nil]];
-    segmentControl.frame = CGRectMake(8, 7, 304, 30);
-    segmentControl.segmentedControlStyle = UISegmentedControlStyleBar;
-    segmentControl.selectedSegmentIndex = segment;
-    [segmentControl addTarget:self action:@selector(segmentChanged) forControlEvents:UIControlEventValueChanged];
-    [head addSubview:segmentControl];
 }
 
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-    [self buildHead];
-    self.table.tableHeaderView = head;
-    self.navigationItem.leftBarButtonItem = [[[UIBarButtonItem alloc] initWithTitle:PTStr(@"library.clear")
-                                                                              style:UIBarButtonItemStylePlain
-                                                                             target:self
-                                                                             action:@selector(clearTapped)]
-                                             autorelease];
-    editItem = [[UIBarButtonItem alloc] initWithTitle:PTStr(@"common.edit") style:UIBarButtonItemStylePlain
-                                               target:self action:@selector(editTapped)];
-    self.navigationItem.rightBarButtonItem = editItem;
-    [self reloadLibrary];
+    header = [[PTLibraryHeaderView alloc] initWithFrame:CGRectMake(0, 0, PT_LIB_W, 300)];
+    header.libraryDelegate = self;
+    [self reloadHeader];
 }
 
 - (void)viewDidUnload
 {
     [super viewDidUnload];
-    [segmentControl release];
-    segmentControl = nil;
-    [head release];
-    head = nil;
+    header.libraryDelegate = nil;
+    [header release];
+    header = nil;
 }
 
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
-    [self reloadLibrary];
+    [self reloadHeader];
 }
 
+/* The library posts on every change (a playback saves its position every few seconds): reload only while this
+ * screen is on top; viewWillAppear reloads it otherwise. */
 - (void)libraryChanged:(NSNotification *)note
 {
-    if (self.isViewLoaded) {
-        [self reloadLibrary];
+    if (self.isViewLoaded && self.navigationController.topViewController == self) {
+        [self reloadHeader];
     }
 }
 
-- (void)reloadLibrary
+/* The shelf shows the newest history entries; the header is as tall as its content. */
+- (void)reloadHeader
 {
-    NSArray *entries = [[PTLibrary shared] entriesInList:(PTLibraryList)segment];
-    NSMutableArray *rows = [NSMutableArray arrayWithCapacity:[entries count]];
-    NSUInteger i;
+    NSArray *entries;
+    NSMutableArray *shelf;
+    NSUInteger i, n;
 
-    for (i = 0; i < [entries count]; i++) {
-        NSDictionary *e = [entries objectAtIndex:i];
-        if (segment == PTLibraryChannels) {
-            [rows addObject:[PTListRow rowWithLibraryEntry:e kind:PTRowChannel]];
-        } else {
-            [rows addObject:[PTListRow rowWithLibraryEntry:e kind:PTRowVideo]];
-        }
+    if (header == nil || self.table == nil) {
+        return;
     }
-    if (segment == PTLibraryWatchLater) {
-        self.emptyMessage = PTStr(@"library.emptyWatchLater");
-    } else if (segment == PTLibraryChannels) {
-        self.emptyMessage = PTStr(@"library.emptyChannels");
-    } else {
-        self.emptyMessage = PTStr(@"library.emptyHistory");
+    entries = [[PTLibrary shared] entriesInList:PTLibraryHistory];
+    n = [entries count];
+    if (n > (NSUInteger)PT_LIB_SHELF_MAX) {
+        n = (NSUInteger)PT_LIB_SHELF_MAX;
     }
-    [self showRows:rows];
-}
-
-- (void)segmentChanged
-{
-    segment = segmentControl.selectedSegmentIndex;
-    if (self.table.editing) {
-        [self.table setEditing:NO animated:NO];
-        editItem.title = PTStr(@"common.edit");
+    shelf = [NSMutableArray arrayWithCapacity:n];
+    for (i = 0; i < n; i++) {
+        [shelf addObject:[entries objectAtIndex:i]];
     }
-    [self reloadLibrary];
+    [header setHistory:shelf];
+    [header layout];
+    self.table.tableHeaderView = header;
 }
 
-- (void)editTapped
+/* The menu and the shelf (the rows of the list are none: the tab is the header). */
+- (void)libraryHeaderMenu:(NSInteger)row
 {
-    BOOL on = !self.table.editing;
-    [self.table setEditing:on animated:YES];
-    editItem.title = on ? PTStr(@"common.done") : PTStr(@"common.edit");
-}
-
-- (void)clearTapped
-{
-    UIActionSheet *sheet = [[UIActionSheet alloc] initWithTitle:PTStr(@"library.clearConfirm")
-                                                       delegate:self
-                                              cancelButtonTitle:PTStr(@"common.cancel")
-                                         destructiveButtonTitle:PTStr(@"library.clear")
-                                              otherButtonTitles:nil];
-    [sheet showInView:self.view];
-    [sheet release];
-}
-
-- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index
-{
-    if (index == sheet.destructiveButtonIndex) {
-        [[PTLibrary shared] clearList:(PTLibraryList)segment];
-        [self reloadLibrary];
+    switch (row) {
+        case PT_LIB_MENU_HISTORY:
+            [PTRouter pushController:[[PTLibraryListController alloc] initWithList:PTLibraryHistory] from:self];
+            break;
+        case PT_LIB_MENU_LATER:
+            [PTRouter pushController:[[PTLibraryListController alloc] initWithList:PTLibraryWatchLater] from:self];
+            break;
+        case PT_LIB_MENU_CHANNELS:
+            [PTRouter pushController:[[PTLibraryListController alloc] initWithList:PTLibraryChannels] from:self];
+            break;
+        default:
+            [PTRouter pushController:[[PTSettingsController alloc] init] from:self];
+            break;
     }
 }
 
-/* Rows are the store's entries in the same order, so the row index is the entry index. */
-- (BOOL)tableView:(UITableView *)tv canEditRowAtIndexPath:(NSIndexPath *)ip
+- (void)libraryHeaderHistoryAll
 {
-    return YES;
+    [PTRouter pushController:[[PTLibraryListController alloc] initWithList:PTLibraryHistory] from:self];
 }
 
-- (void)tableView:(UITableView *)tv commitEditingStyle:(UITableViewCellEditingStyle)style
-forRowAtIndexPath:(NSIndexPath *)ip
+- (void)libraryHeaderHistoryItem:(NSInteger)index
 {
-    if (style == UITableViewCellEditingStyleDelete) {
-        [[PTLibrary shared] removeEntryAtIndex:ip.row inList:(PTLibraryList)segment];
-        [self reloadLibrary];
+    NSArray *entries = [[PTLibrary shared] entriesInList:PTLibraryHistory];
+
+    if (index >= 0 && index < (NSInteger)[entries count]) {
+        [PTRouter openWatchEntry:[entries objectAtIndex:(NSUInteger)index] playlistId:nil from:self];
     }
 }
 

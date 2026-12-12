@@ -11,6 +11,7 @@
 #import "../Services/PTSettings.h"
 #import "PTStrings.h"
 #import "PTTheme.h"
+#import "PTToggle.h"
 
 NSString *const PTUILanguageChangedNotification = @"PTUILanguageChanged";
 
@@ -398,7 +399,7 @@ static NSArray *PTRegions(void)
             if (ip.row == 2) {
                 /* the video switch: the switch is autoreleased by its cell, which owns it */
                 UITableViewCell *vc = [self plainCell:PTStr(@"settings.video") value:nil];
-                UISwitch *sw = [[[UISwitch alloc] init] autorelease];
+                PTToggle *sw = [[[PTToggle alloc] initWithFrame:CGRectMake(0, 0, 51, 31)] autorelease];
                 sw.on = [[PTSettings shared] videoEnabled];
                 [sw addTarget:self action:@selector(videoSwitchChanged:) forControlEvents:UIControlEventValueChanged];
                 vc.accessoryView = sw;
@@ -434,7 +435,7 @@ static NSArray *PTRegions(void)
     }
 }
 
-- (void)videoSwitchChanged:(UISwitch *)sw
+- (void)videoSwitchChanged:(PTToggle *)sw
 {
     [[PTSettings shared] setVideoEnabled:sw.on];
     [[PTPlayer shared] settingsChanged];

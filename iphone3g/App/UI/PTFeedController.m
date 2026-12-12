@@ -5,6 +5,7 @@
 
 #include <math.h>
 
+#import "../Library/PTLibrary.h"
 #import "../Services/PTErrors.h"
 #import "../Services/PTImageCache.h"
 #import "../Services/PTModels.h"
@@ -19,13 +20,15 @@
 
 #define PT_FEED_PREFETCH 700.0          /* load the next page when this many points are left */
 #define PT_FOOTER_HEIGHT 44.0
-#define PT_THUMB_SIZE_W 120.0
-#define PT_THUMB_SIZE_H 68.0
-#define PT_AVATAR_SIZE 48.0
+#define PT_THUMB_SIZE_W 320.0           /* a card's thumbnail: decoded at this size (PTImageCache) */
+#define PT_THUMB_SIZE_H 180.0
+#define PT_TRIM_MARGIN 8                /* rows this far beyond the screen keep their images; the rest drop them */
 
 /* private methods, declared here so that every call site sees them (no implicit-declaration warnings) */
-@interface PTFeedController ()
+@interface PTFeedController () <PTRowCellDelegate>
 - (void)miniPlayerChanged:(NSNotification *)note;
+- (void)showMenuForRow:(PTListRow *)row;
+- (void)releaseFarImages;
 - (void)applyInsets;
 - (void)updateFooter;
 - (void)updateMessage;
@@ -69,6 +72,7 @@
     BOOL capped;
     BOOL pullToRefresh;
     BOOL paginates;
+    PTListRow *menuRow;                 /* the row whose more menu is open (retained) */
 }
 
 @synthesize table, rows, pullToRefresh, paginates, emptyMessage, loadingFirst;
@@ -112,6 +116,7 @@
     [emptyMessage release];
     [firstError release];
     [moreError release];
+    [menuRow release];
     [super dealloc];
 }
 
@@ -492,7 +497,7 @@
     PTRowCell *cell;
 
     if (avatar) {
-        row.avatar = [PTTheme roundImage:image size:PT_AVATAR_SIZE];
+        row.avatar = [PTTheme roundImage:image size:row.avatarSide];
     } else {
         row.thumb = image;
     }
@@ -522,32 +527,45 @@
     }
     t = [[PTImageCache shared] imageForURL:url size:size done:^(UIImage *image, NSError *error) {
         finished = YES;
-        [blockSelf->imageRows removeObjectIdenticalTo:blockRow];
-        blockRow.imageToken = nil;
+        if (avatar) {
+            blockRow.avatarToken = nil;
+        } else {
+            blockRow.imageToken = nil;
+        }
+        if (blockRow.imageToken == nil && blockRow.avatarToken == nil) {
+            [blockSelf->imageRows removeObjectIdenticalTo:blockRow];
+        }
         if (image != nil) {
             [blockSelf setImage:image avatar:avatar forRow:blockRow notify:YES];
         }
     }];
     if (!finished && t != nil) {
-        row.imageToken = t;
-        [imageRows addObject:row];
+        if (avatar) {
+            row.avatarToken = t;
+        } else {
+            row.imageToken = t;
+        }
+        if ([imageRows indexOfObjectIdenticalTo:row] == NSNotFound) {
+            [imageRows addObject:row];
+        }
     }
 }
 
+/* A card asks for its thumbnail (320 x 180) and its channel's avatar; a channel row and a comment ask for the
+ * avatar only. Each request has its own token, so the two can run together. */
 - (void)startImageForRow:(PTListRow *)row notify:(BOOL)notify
 {
-    if (row.imageToken != nil) {
-        return;
-    }
-    if (row.kind == PTRowVideo || row.kind == PTRowPlaylist) {
-        if (row.thumb == nil && [row.thumbURL length] > 0) {
-            [self requestImageForRow:row url:row.thumbURL size:CGSizeMake(PT_THUMB_SIZE_W, PT_THUMB_SIZE_H)
-                              avatar:NO notify:notify];
+    BOOL card = (row.kind == PTRowVideo || row.kind == PTRowPlaylist);
+
+    if (card || row.kind == PTRowChannel || row.kind == PTRowComment) {
+        if (card && row.thumb == nil && row.imageToken == nil && [row.thumbURL length] > 0) {
+            CGSize size = row.tall ? CGSizeMake(PT_TALL_THUMB_W, PT_TALL_THUMB_H)
+                                   : CGSizeMake(PT_THUMB_SIZE_W, PT_THUMB_SIZE_H);
+            [self requestImageForRow:row url:row.thumbURL size:size avatar:NO notify:notify];
         }
-    } else if (row.kind == PTRowChannel) {
-        if (row.avatar == nil && [row.avatarURL length] > 0) {
-            [self requestImageForRow:row url:row.avatarURL size:CGSizeMake(PT_AVATAR_SIZE, PT_AVATAR_SIZE)
-                              avatar:YES notify:notify];
+        if (!row.tall && row.avatar == nil && row.avatarToken == nil && [row.avatarURL length] > 0) {
+            CGFloat side = row.avatarSide;
+            [self requestImageForRow:row url:row.avatarURL size:CGSizeMake(side, side) avatar:YES notify:notify];
         }
     }
 }
@@ -564,12 +582,48 @@
 }
 
 /* Cancels the requests of rows that are no longer on screen. */
+/* A full-width thumbnail is 230 KB decoded, so a long list must not keep them all: the rows well beyond the
+ * screen drop their images (they are asked for again when they come back; PTImageCache keeps the recent ones). */
+- (void)releaseFarImages
+{
+    NSArray *visible;
+    NSInteger first = -1, last = -1, i;
+    NSUInteger n = [rows count];
+
+    if (table == nil || n <= 2 * PT_TRIM_MARGIN) {
+        return;
+    }
+    visible = [table indexPathsForVisibleRows];
+    for (i = 0; i < (NSInteger)[visible count]; i++) {
+        NSIndexPath *ip = (NSIndexPath *)[visible objectAtIndex:i];
+        NSInteger r = ip.row;
+        if (first < 0 || r < first) first = r;
+        if (last < 0 || r > last) last = r;
+    }
+    if (first < 0) {
+        return;
+    }
+    for (i = 0; i < (NSInteger)n; i++) {
+        if (i >= first - PT_TRIM_MARGIN && i <= last + PT_TRIM_MARGIN) {
+            continue;
+        }
+        PTListRow *r = [rows objectAtIndex:(NSUInteger)i];
+        if (r.thumb != nil) {
+            r.thumb = nil;
+        }
+        if (r.avatar != nil) {
+            r.avatar = nil;
+        }
+    }
+}
+
 - (void)cancelOffscreenImages
 {
     NSMutableIndexSet *visible;
     NSArray *snapshot;
     NSUInteger i;
 
+    [self releaseFarImages];
     if ([imageRows count] == 0 || table == nil) {
         return;
     }
@@ -641,6 +695,7 @@
     if (!tv.dragging && !tv.decelerating) {
         [self startImageForRow:row notify:NO];
     }
+    cell.delegate = self;
     [cell setRow:row];
     return cell;
 }
@@ -676,6 +731,51 @@
     if (e != nil) {
         [PTRouter openWatchEntry:e playlistId:nil from:self];
     }
+}
+
+/* ---- the more menu of a card (watch later, copy the link) ---- */
+
+- (void)rowCell:(PTRowCell *)cell moreTappedForRow:(PTListRow *)row
+{
+    [self showMenuForRow:row];
+}
+
+- (void)showMenuForRow:(PTListRow *)row
+{
+    NSString *later;
+    UIActionSheet *sheet;
+
+    if ([row.identifier length] == 0) {
+        return;
+    }
+    [menuRow release];
+    menuRow = [row retain];
+    later = [[PTLibrary shared] isWatchLater:row.identifier] ? PTStr(@"menu.laterRemove") : PTStr(@"menu.later");
+    sheet = [[UIActionSheet alloc] initWithTitle:row.title delegate:self cancelButtonTitle:PTStr(@"common.cancel")
+                          destructiveButtonTitle:nil otherButtonTitles:later, PTStr(@"menu.share"), nil];
+    [sheet showInView:self.view];
+    [sheet release];
+}
+
+- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)index
+{
+    PTListRow *row = menuRow;
+
+    if (row == nil) {
+        return;
+    }
+    if (index == 0) {
+        NSDictionary *e = [row videoEntry];
+        if (e != nil) {
+            [[PTLibrary shared] toggleWatchLater:e];
+        }
+    } else if (index == 1) {
+        [[UIPasteboard generalPasteboard] setString:
+         [NSString stringWithFormat:@"https://www.youtube.com/watch?v=%@", row.identifier]];
+        [PTTheme toast:PTStr(@"menu.copied") inView:self.view];
+    }
+    [menuRow release];
+    menuRow = nil;
 }
 
 /* ---- scrolling ---- */

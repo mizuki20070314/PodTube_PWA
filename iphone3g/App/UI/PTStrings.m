@@ -11,7 +11,7 @@ static const char *const PTStringTable[][3] = {
     /* tabs */
     { "tab.home", "ホーム", "Home" },
     { "tab.search", "検索", "Search" },
-    { "tab.library", "ライブラリ", "Library" },
+    { "tab.library", "マイページ", "You" },
     { "tab.settings", "設定", "Settings" },
 
     /* common */
@@ -123,6 +123,29 @@ static const char *const PTStringTable[][3] = {
     { "settings.japanese", "日本語", "日本語" },
     { "settings.english", "English", "English" },
     { "settings.regionTitle", "地域を選択", "Choose a region" },
+
+    /* the top bar, the tabs and the library (see docs/UI.md) */
+    { "tab.shorts", "ショート", "Shorts" },
+    { "tab.subs", "登録チャンネル", "Subscriptions" },
+    { "tab.you", "マイページ", "You" },
+    { "shorts.empty", "ショートはまだありません", "No Shorts yet" },
+    { "subs.empty", "チャンネルを登録すると、その新しい動画がここに並びます", "Subscribe to channels to see their latest videos here." },
+    { "library.guest", "ゲスト", "Guest" },
+    { "library.localNote", "履歴・後で見る・登録チャンネルは、このiPhoneに保存されます", "History, Watch later and subscriptions are kept on this iPhone." },
+    { "library.seeAll", "すべて表示", "See all" },
+
+    /* the watch page and the comments */
+    { "watch.comments", "コメント", "Comments" },
+    { "watch.share", "共有", "Share" },
+    { "watch.upNext", "次の動画", "Up next" },
+    { "comments.empty", "コメントはまだありません", "No comments yet" },
+    { "comments.replies", "返信 %@件", "%@ replies" },
+
+    /* the menu of a video card */
+    { "menu.later", "後で見る", "Watch later" },
+    { "menu.laterRemove", "後で見るから削除", "Remove from Watch later" },
+    { "menu.share", "共有（リンクをコピー）", "Share (copy link)" },
+    { "menu.copied", "リンクをコピーしました", "Link copied" },
 };
 
 static NSDictionary *PTStringCache(void)

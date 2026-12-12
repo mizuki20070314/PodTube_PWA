@@ -8,10 +8,11 @@
 #import "PTStrings.h"
 #import "PTTheme.h"
 
-#define PT_ROW_VIDEO_HEIGHT 84.0
-#define PT_ROW_CHANNEL_HEIGHT 68.0
+#define PT_ROW_CHANNEL_HEIGHT 72.0
 #define PT_ROW_TEXT_HEIGHT 44.0
 #define PT_ROW_HEADER_MIN 32.0
+#define PT_COMMENT_TEXT_W 254.0    /* 320 - 54 - 12 */
+#define PT_COMMENT_LINES 6         /* a comment's text is shown in at most this many lines */
 
 static NSString *PTJoinParts(NSArray *parts)
 {
@@ -30,25 +31,52 @@ static NSString *PTJoinParts(NSArray *parts)
     return s;
 }
 
+/* The height of a comment row: the author line, the text (at most PT_COMMENT_LINES lines), the likes line. */
+static CGFloat PTCommentHeight(NSString *text)
+{
+    CGFloat th = [PTTheme heightOfText:text font:[UIFont systemFontOfSize:13.0] width:PT_COMMENT_TEXT_W
+                                 lines:PT_COMMENT_LINES];
+    return 12.0 + 16.0 + 4.0 + th + 10.0 + 16.0 + 12.0;
+}
+
 @implementation PTListRow
 
-@synthesize kind, identifier, title, subtitle, badge, badgeIsLive, thumbURL, avatarURL, channelName, channelId;
-@synthesize progress, height, entry, thumb, avatar, imageToken;
+@synthesize kind, identifier, title, subtitle, badge, detail, badgeIsLive, thumbURL, avatarURL, avatarSide;
+@synthesize channelName, channelId, progress, height, entry, thumb, avatar, imageToken, avatarToken;
 
-+ (PTListRow *)rowWithKind:(PTRowKind)kind text:(NSString *)text identifier:(NSString *)identifier
++ (CGFloat)cardHeightForTitle:(NSString *)text
+{
+    CGFloat th = [PTTheme heightOfText:text font:[PTTheme titleFont] width:PT_CARD_TEXT_W lines:2];
+    if (th < 17.0) {
+        th = 17.0;
+    }
+    /* title, 3 points, meta line, the bottom margin; never shorter than the avatar's column */
+    CGFloat h = PT_CARD_TEXT_Y + th + 3.0 + PT_CARD_META_H + 12.0;
+    CGFloat avatarBottom = PT_CARD_TEXT_Y + PT_CARD_AVATAR_D + 12.0;
+    return (h < avatarBottom) ? avatarBottom : h;
+}
+
++ (PTListRow *)rowWithKind:(PTRowKind)k text:(NSString *)text identifier:(NSString *)ident
 {
     PTListRow *r = [[[PTListRow alloc] init] autorelease];
-    r.kind = kind;
+    r.kind = k;
     r.title = (text != nil) ? text : @"";
-    r.identifier = (identifier != nil) ? identifier : @"";
+    r.identifier = (ident != nil) ? ident : @"";
     r.subtitle = @"";
     r.badge = @"";
+    r.detail = @"";
     r.thumbURL = @"";
     r.avatarURL = @"";
     r.channelName = @"";
     r.channelId = @"";
-    r.height = (kind == PTRowVideo || kind == PTRowPlaylist) ? PT_ROW_VIDEO_HEIGHT
-             : (kind == PTRowChannel) ? PT_ROW_CHANNEL_HEIGHT : PT_ROW_TEXT_HEIGHT;
+    r.avatarSide = (k == PTRowVideo || k == PTRowPlaylist) ? PT_CARD_AVATAR_D : 48.0;
+    if (k == PTRowVideo || k == PTRowPlaylist) {
+        r.height = [PTListRow cardHeightForTitle:r.title];
+    } else if (k == PTRowChannel) {
+        r.height = PT_ROW_CHANNEL_HEIGHT;
+    } else {
+        r.height = PT_ROW_TEXT_HEIGHT;
+    }
     return r;
 }
 
@@ -58,6 +86,11 @@ static NSString *PTJoinParts(NSArray *parts)
     NSString *badgeText = video.duration;
     r.channelName = video.channelName;
     r.channelId = video.channelId;
+    r.avatarURL = video.channelAvatar;
+    if (video.isShort) {
+        r.tall = YES;
+        r.height = PT_TALL_ROW_H;
+    }
     r.subtitle = PTJoinParts([NSArray arrayWithObjects:video.channelName, video.views, video.published, nil]);
     r.thumbURL = video.thumbnail;
     if (video.isLive) {
@@ -85,6 +118,20 @@ static NSString *PTJoinParts(NSArray *parts)
     r.subtitle = playlist.channelName;
     r.thumbURL = playlist.thumbnail;
     r.badge = playlist.videoCount;
+    return r;
+}
+
++ (PTListRow *)rowWithComment:(PTComment *)c
+{
+    PTListRow *r = [PTListRow rowWithKind:PTRowComment text:c.text identifier:c.commentId];
+    r.subtitle = PTJoinParts([NSArray arrayWithObjects:c.author, c.published, nil]);
+    r.badge = (c.likes != nil) ? c.likes : @"";
+    r.avatarURL = (c.avatar != nil) ? c.avatar : @"";
+    r.avatarSide = 32.0;
+    if (c.replyCount > 0) {
+        r.detail = PTStrArg(@"comments.replies", [NSString stringWithFormat:@"%ld", (long)c.replyCount]);
+    }
+    r.height = PTCommentHeight(r.title);
     return r;
 }
 
@@ -142,6 +189,9 @@ static NSString *PTJoinParts(NSArray *parts)
         if (item.playlist != nil) {
             [out addObject:[PTListRow rowWithPlaylist:item.playlist]];
         }
+        if (item.comment != nil) {
+            [out addObject:[PTListRow rowWithComment:item.comment]];
+        }
         if ([item.text length] > 0) {
             PTListRow *h = [PTListRow rowWithKind:PTRowHeader text:item.text identifier:@""];
             CGFloat th = [PTTheme heightOfText:item.text font:[PTTheme bodyFont] width:296 lines:4];
@@ -177,6 +227,8 @@ static NSString *PTJoinParts(NSArray *parts)
 {
     [imageToken cancel];
     self.imageToken = nil;
+    [avatarToken cancel];
+    self.avatarToken = nil;
 }
 
 - (void)dealloc
@@ -186,6 +238,7 @@ static NSString *PTJoinParts(NSArray *parts)
     [title release];
     [subtitle release];
     [badge release];
+    [detail release];
     [thumbURL release];
     [avatarURL release];
     [channelName release];

@@ -22,6 +22,13 @@
 + (UIFont *)bodyFont;          /* 14 */
 + (UIFont *)metaFont;          /* 12 (channel, views, age) */
 + (UIFont *)smallFont;         /* 11 (duration badge) */
++ (UIFont *)pillFont;          /* bold 14 (the buttons on the watch page and the channel page) */
++ (UIFont *)tabFont;           /* 10 (the tab bar's labels) */
+
+/* Stretchable rounded backgrounds for buttons: made once (36 points high), white and surface grey. */
++ (UIImage *)pillWhite;
++ (UIImage *)pillSurface;
++ (UIImage *)cardSurface;      /* the same, with corners of 12 points (the comments card) */
 
 /* Navigation bars: black style, dark tint. Call on every bar the app creates. */
 + (void)styleBar:(UINavigationBar *)bar;
@@ -30,6 +37,9 @@
 
 /* The image drawn inside a circle of size x size (an opaque bitmap, made once: no masks while scrolling). */
 + (UIImage *)roundImage:(UIImage *)image size:(CGFloat)size;
+
+/* A short message over the bottom of host (about 2 seconds, then it is removed). */
++ (void)toast:(NSString *)text inView:(UIView *)host;
 
 /* "3:45" or "1:02:03" for a number of seconds; "0:00" for NaN and negative values. */
 + (NSString *)clockText:(NSTimeInterval)seconds;
