@@ -655,6 +655,10 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     [self loadArtwork];
     [self loadChannelAvatar];
 
+    /* A page pushed by the app's own root (the tabs are swapped by hand, there is no UIKit containment on iOS 4) gets
+     * no viewWillAppear: on the device (2026-12-12) its only callback was viewDidLoad, and back was a dealloc with no
+     * viewDidDisappear. So the page counts as on screen from here, and dealloc hands its video back. */
+    pageOnScreen = YES;
     [[PTPlayer shared] watchPageShowing:videoId];     /* before playEntry: the video may start at once */
     needPlay = ![videoId isEqualToString:[PTPlayer shared].videoId];
     if (needPlay && [videoId length] > 0) {
