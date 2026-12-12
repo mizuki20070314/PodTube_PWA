@@ -4,6 +4,7 @@
 #import "PTSubscriptionsController.h"
 
 #import "../Library/PTLibrary.h"
+#import "../Services/PTAccount.h"
 #import "../Services/PTAPI.h"
 #import "../Services/PTModels.h"
 #import "PTRouter.h"
