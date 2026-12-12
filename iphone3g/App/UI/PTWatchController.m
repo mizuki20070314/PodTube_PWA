@@ -12,6 +12,7 @@
 
 #import "../Library/PTLibrary.h"
 #import "../Services/PTAPI.h"
+#import "../Services/PTAccount.h"
 #import "../Services/PTErrors.h"
 #import "../Services/PTImageCache.h"
 #import "../Services/PTJSON.h"
@@ -96,6 +97,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     NSString *metaText;
     NSString *descriptionText;
     NSString *likeText;
+    NSString *accountLike;             /* the account's like of this video: LIKE, DISLIKE, or "" */
     NSString *channelId;
     NSString *channelName;
     NSString *channelAvatar;
@@ -195,6 +197,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 {
     [hideTimer invalidate];
     [hideTimer release];
+    [accountLike release];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     NSLog(@"PTVIDEO watch page released %@ (on screen %d)", videoId, (int)pageOnScreen);
     if (pageOnScreen) {
@@ -413,7 +416,9 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     [laterButton addTarget:self action:@selector(laterTapped) forControlEvents:UIControlEventTouchUpInside];
     [pillScroll addSubview:laterButton];
 
-    /* the likes are shown, not changed: there is no sign-in in this app */
+    /* the likes change the account's like: the pills are on while an account is signed in (refreshAccountState) */
+    [likeButton addTarget:self action:@selector(likeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [dislikeButton addTarget:self action:@selector(dislikeTapped) forControlEvents:UIControlEventTouchUpInside];
     likeButton.enabled = NO;
     dislikeButton.enabled = NO;
     [likeButton setTitleColor:[PTTheme text] forState:UIControlStateDisabled];
@@ -685,6 +690,10 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 {
     [super viewDidLoad];
     [self buildHead];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(libraryChanged:)
+                                                 name:PTLibraryChangedNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(accountChanged:)
+                                                 name:PTAccountChangedNotification object:nil];
     self.table.tableHeaderView = head;
     /* the picture is pinned above the list: the list starts below it (topInset), so its header scrolls under the picture */
     [self.view addSubview:videoArea];
@@ -985,6 +994,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
         }
     }
     [self refreshLabels];
+    [self refreshAccountState];
 }
 
 /* The first page of comments: the teaser shows its first comment. */
@@ -1535,6 +1545,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     [[PTLibrary shared] toggleWatchLater:e];
     [self refreshLaterButton];
     [self layoutHead];
+    [[PTAccount shared] syncWatchLater:e];
 }
 
 - (NSDictionary *)channelEntry
@@ -1551,6 +1562,116 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     }
     [[PTLibrary shared] toggleSubscription:[self channelEntry]];
     [self refreshSubscribe];
+    [[PTAccount shared] syncSubscription:[self channelEntry] on:[[PTLibrary shared] isSubscribed:channelId]];
+}
+
+/* The account's like of this video: LIKE, DISLIKE, or nil / "" for none. The thumb icons show it. */
+- (void)setAccountLike:(NSString *)status
+{
+    BOOL liked = [status isEqualToString:@"LIKE"];
+    BOOL disliked = [status isEqualToString:@"DISLIKE"];
+
+    [accountLike release];
+    accountLike = [(status != nil ? status : @"") copy];
+    if (likeButton != nil) {
+        [likeButton setImage:[PTIcon imageNamed:(liked ? @"thumb_up" : @"thumb_up_outline") size:20
+                                          color:[PTTheme text]]
+                    forState:UIControlStateNormal];
+        [dislikeButton setImage:[PTIcon imageNamed:(disliked ? @"thumb_down" : @"thumb_down_outline") size:20
+                                             color:[PTTheme text]]
+                       forState:UIControlStateNormal];
+    }
+}
+
+/* The like state of this page's video, read from the account when one is signed in (the pills are on then; a guest and
+ * the demo keep them off). The page is kept until the answer comes back: a block does not retain it. */
+- (void)refreshAccountState
+{
+    NSString *vid;
+    PTWatchController *keep;
+
+    [self setAccountLike:nil];
+    if (likeButton == nil) {
+        return;
+    }
+    if (![[PTAccount shared] usesServer] || [videoId length] == 0) {
+        likeButton.enabled = NO;
+        dislikeButton.enabled = NO;
+        return;
+    }
+    likeButton.enabled = YES;
+    dislikeButton.enabled = YES;
+    vid = [[videoId copy] autorelease];
+    keep = [self retain];
+    [[PTAccount shared] tokenWithDone:^(NSString *token, NSError *error) {
+        if (token == nil) {
+            [keep release];
+            return;
+        }
+        [[PTAPI shared] accountWatchState:vid token:token done:^(NSDictionary *s, NSError *e) {
+            if ([[[e userInfo] objectForKey:PTServerCodeKey] isEqualToString:@"auth"]) {
+                [[PTAccount shared] tokenRefused];
+            }
+            if (s != nil && [vid isEqualToString:keep->videoId]) {
+                [keep setAccountLike:[s pt_string:@"likeStatus"]];
+            }
+            [keep release];
+        }];
+    }];
+}
+
+- (void)likeTapped
+{
+    [self rateWith:@"like"];
+}
+
+- (void)dislikeTapped
+{
+    [self rateWith:@"dislike"];
+}
+
+/* A like or a dislike of this page's video. Tapped again, it is taken back (the server's "none"). The pill shows the new
+ * state at once; a refusal puts the old one back (PTAccount shows the toast). */
+- (void)rateWith:(NSString *)kind
+{
+    NSString *vid = [[videoId copy] autorelease];
+    NSString *old = [[(accountLike != nil ? accountLike : @"") copy] autorelease];
+    BOOL wantLike = [kind isEqualToString:@"like"];
+    BOOL undo = wantLike ? [old isEqualToString:@"LIKE"] : [old isEqualToString:@"DISLIKE"];
+    NSString *send = undo ? @"none" : kind;
+    NSString *shown = undo ? @"" : (wantLike ? @"LIKE" : @"DISLIKE");
+    PTWatchController *keep;
+
+    if (![[PTAccount shared] usesServer] || [vid length] == 0) {
+        return;
+    }
+    [self setAccountLike:shown];
+    keep = [self retain];
+    [[PTAccount shared] writeWith:^(NSString *token, PTAccountReplyBlock reply) {
+        [[PTAPI shared] accountSetLike:vid status:send token:token done:reply];
+    } done:^(NSError *error) {
+        if (error != nil && [vid isEqualToString:keep->videoId]) {
+            [keep setAccountLike:old];
+        }
+        [keep release];
+    }];
+}
+
+/* The library changed (no request): the Watch later and subscribe pills follow it. */
+- (void)libraryChanged:(NSNotification *)note
+{
+    [self refreshLaterButton];
+    [self refreshSubscribe];
+    if (laterButton != nil) {
+        [self layoutHead];
+    }
+}
+
+/* The account changed (signed in, out, or its profile): the like pills follow the account of this video. */
+- (void)accountChanged:(NSNotification *)note
+{
+    [self refreshAccountState];
+    [self libraryChanged:nil];
 }
 
 - (void)channelTapped

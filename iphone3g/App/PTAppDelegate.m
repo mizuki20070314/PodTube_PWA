@@ -7,6 +7,7 @@
 #import "Debug/PTDebugControl.h"
 #import "Library/PTLibrary.h"
 #import "Services/PTImageCache.h"
+#import "Services/PTAccount.h"
 #import "Services/PTNet.h"
 #import "Services/PTSelfTest.h"
 #import "Services/PTSettings.h"
@@ -32,6 +33,9 @@
     self.window.rootViewController = root;
     [root release];
     [self.window makeKeyAndVisible];
+
+    /* the saved Google account (if any): its profile and its channels are read again */
+    [[PTAccount shared] start];
 
     /* the lock screen and the headphone buttons; the root controller is the first responder */
     [application beginReceivingRemoteControlEvents];

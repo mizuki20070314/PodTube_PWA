@@ -147,6 +147,33 @@ static const char *const PTStringTable[][3] = {
     { "menu.laterRemove", "後で見るから削除", "Remove from Watch later" },
     { "menu.share", "共有（リンクをコピー）", "Share (copy link)" },
     { "menu.copied", "リンクをコピーしました", "Link copied" },
+    /* the account and the sign-in (see docs/UI.md) */
+    { "settings.account", "アカウント", "Account" },
+    { "account.signIn", "Google アカウントでログイン", "Sign in with Google" },
+    { "account.signInHint", "おすすめ・登録チャンネル・履歴・「後で見る」を使えます", "Get your recommendations, subscriptions, history and Watch later" },
+    { "account.signedIn", "ログイン中", "Signed in" },
+    { "account.signOut", "ログアウト", "Sign out" },
+    { "account.actionFailed", "アカウントに反映できませんでした", "Couldn't update your account" },
+    { "signin.title", "ログイン", "Sign in" },
+    { "signin.intro", "Google アカウントでログインすると、おすすめ・登録チャンネル・視聴履歴・高評価・「後で見る」が使えるようになります。", "Sign in with your Google account to use your recommendations, subscriptions, watch history, likes and Watch later." },
+    { "signin.step1", "① この端末の Safari か、別の端末（パソコン・スマホ）で次のページを開く", "1. In Safari on this device, or on another device (computer / phone), open" },
+    { "signin.step2", "② 次のコードを入力し、Google アカウントでログインして許可する", "2. Enter this code, sign in to Google and allow access" },
+    { "signin.note", "パスワードはこのアプリには入力されません。ログイン情報（トークン）はこの端末のアプリの中にだけ保存され、「ログアウト」で削除と失効が行われます。非公式アプリのため、YouTube の TV アプリと同じ機器コード方式を使っています。", "Your password is never typed into this app. The sign-in token is kept only in this app's data on this device, and signing out deletes it and revokes it at Google. Because this is an unofficial app, it uses the same device-code method as the YouTube TV app." },
+    { "signin.copy", "コードをコピー", "Copy code" },
+    { "signin.newCode", "新しいコードを取得", "Get a new code" },
+    { "signin.waiting", "承認を待っています…", "Waiting for approval…" },
+    { "signin.getting", "コードを取得しています…", "Getting a code…" },
+    { "signin.failed", "コードを取得できませんでした", "Couldn't get a code" },
+    { "signin.denied", "ログインが拒否されました", "Sign-in was denied" },
+    { "signin.expired", "コードの有効期限が切れました", "The code has expired" },
+    { "signin.done", "ログインしました", "Signed in" },
+    { "signin.copied", "コードをコピーしました", "Code copied" },
+
+    /* the debug demo account (demo data only) */
+    { "demo.name", "デモ ユーザー", "Demo user" },
+    { "demo.channel1", "デモチャンネル 1", "Demo channel 1" },
+    { "demo.channel2", "デモチャンネル 2", "Demo channel 2" },
+    { "demo.channel3", "デモチャンネル 3", "Demo channel 3" },
 };
 
 static NSDictionary *PTStringCache(void)

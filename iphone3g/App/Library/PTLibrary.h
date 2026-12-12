@@ -44,6 +44,8 @@ typedef enum {
 /* Subscribed channels (local only: there is no sign-in). toggle returns YES when now subscribed. */
 - (BOOL)isSubscribed:(NSString *)channelId;
 - (BOOL)toggleSubscription:(NSDictionary *)entry;
+/* Adds the channels of the signed-in account that are not subscribed here (dictionaries with id, name, avatar). */
+- (void)mergeChannels:(NSArray *)channels;
 
 /* Writes every list that changed since the last write. */
 - (void)flush;

@@ -7,6 +7,7 @@
  */
 #import "PTAPI.h"
 
+#import "PTAccount.h"
 #import "PTErrors.h"
 #import "PTJSON.h"
 #import "PTSettings.h"
@@ -144,6 +145,7 @@ static NSString *PTNumberString(NSInteger value)
                      route:(NSString *)route
                      query:(NSDictionary *)query
                       body:(NSDictionary *)body
+                     token:(NSString *)token
                       done:(PTAPIRawBlock)done
 {
     PTSettings *settings = [PTSettings shared];
@@ -164,6 +166,9 @@ static NSString *PTNumberString(NSInteger value)
     }
     if ([[settings visitorId] length] > 0) {
         [headers setObject:[settings visitorId] forKey:@"X-PT-Visitor"];
+    }
+    if ([token length] > 0) {
+        [headers setObject:token forKey:@"X-PT-Token"];       /* the account's access token (never logged) */
     }
     if (body != nil) {
         bodyData = [PTJSON dataWithObject:body];
@@ -199,6 +204,16 @@ static NSString *PTNumberString(NSInteger value)
     }];
 }
 
+/* A request without an account (the anonymous calls). */
+- (PTNetToken *)callMethod:(NSString *)method
+                      route:(NSString *)route
+                      query:(NSDictionary *)query
+                       body:(NSDictionary *)body
+                       done:(PTAPIRawBlock)done
+{
+    return [self callMethod:method route:route query:query body:body token:nil done:done];
+}
+
 - (PTNetToken *)initializeWithDone:(PTAPIDictionaryBlock)done
 {
     PTAPIDictionaryBlock callback = [[done copy] autorelease];
@@ -223,7 +238,9 @@ static NSString *PTNumberString(NSInteger value)
     }
     NSDictionary *body = [NSDictionary dictionaryWithObjectsAndKeys:seen, @"seen",
                           [NSNumber numberWithBool:fresh], @"fresh", nil];
-    return [self callMethod:@"POST" route:@"home" query:nil body:body done:^(id json, NSError *error) {
+    /* the account's recommendations when signed in (the token is read here: a valid one, else none for this load) */
+    return [self callMethod:@"POST" route:@"home" query:nil body:body token:[[PTAccount shared] currentToken]
+                       done:^(id json, NSError *error) {
         if (callback) {
             callback(error ? nil : [PTFeed feedWithDictionary:PTAsDict(json)], error);
         }
@@ -471,6 +488,148 @@ static PTFeed *PTFeedFromComments(NSDictionary *page)
         if (callback) {
             callback(PTAsDict(json), error);
         }
+    }];
+}
+
+/* ---- the account (the server's auth/* routes, and the acct/* routes that take the account's token) ---- */
+
+/* The answer of a call as a dictionary, with the call's error. */
+static void PTCallDictionary(PTAPIDictionaryBlock callback, id json, NSError *error)
+{
+    if (callback) {
+        callback(PTAsDict(json), error);
+    }
+}
+
+- (PTNetToken *)deviceCodeDone:(PTAPIDictionaryBlock)done
+{
+    PTAPIDictionaryBlock callback = [[done copy] autorelease];
+
+    return [self callMethod:@"POST" route:@"auth/device" query:nil body:nil token:nil done:^(id json, NSError *error) {
+        PTCallDictionary(callback, json, error);
+    }];
+}
+
+- (PTNetToken *)pollDeviceCode:(NSString *)deviceCode done:(PTAPIDictionaryBlock)done
+{
+    PTAPIDictionaryBlock callback = [[done copy] autorelease];
+    NSDictionary *body = [NSDictionary dictionaryWithObject:(deviceCode ? deviceCode : @"") forKey:@"deviceCode"];
+
+    return [self callMethod:@"POST" route:@"auth/poll" query:nil body:body token:nil done:^(id json, NSError *error) {
+        PTCallDictionary(callback, json, error);
+    }];
+}
+
+- (PTNetToken *)refreshToken:(NSString *)refresh done:(PTAPIDictionaryBlock)done
+{
+    PTAPIDictionaryBlock callback = [[done copy] autorelease];
+    NSDictionary *body = [NSDictionary dictionaryWithObject:(refresh ? refresh : @"") forKey:@"refreshToken"];
+
+    return [self callMethod:@"POST" route:@"auth/refresh" query:nil body:body token:nil done:^(id json, NSError *error) {
+        PTCallDictionary(callback, json, error);
+    }];
+}
+
+- (PTNetToken *)revokeToken:(NSString *)token done:(PTAPIDictionaryBlock)done
+{
+    PTAPIDictionaryBlock callback = [[done copy] autorelease];
+    NSDictionary *body = [NSDictionary dictionaryWithObject:(token ? token : @"") forKey:@"token"];
+
+    return [self callMethod:@"POST" route:@"auth/revoke" query:nil body:body token:nil done:^(id json, NSError *error) {
+        PTCallDictionary(callback, json, error);
+    }];
+}
+
+- (PTNetToken *)accountProfile:(NSString *)token done:(PTAPIDictionaryBlock)done
+{
+    PTAPIDictionaryBlock callback = [[done copy] autorelease];
+
+    return [self callMethod:@"GET" route:@"acct/profile" query:nil body:nil token:token done:^(id json, NSError *error) {
+        PTCallDictionary(callback, json, error);
+    }];
+}
+
+- (PTNetToken *)accountSubscriptions:(NSString *)token done:(PTAPIDictionaryBlock)done
+{
+    PTAPIDictionaryBlock callback = [[done copy] autorelease];
+
+    return [self callMethod:@"GET" route:@"acct/subscriptions" query:nil body:nil token:token done:^(id json, NSError *error) {
+        PTCallDictionary(callback, json, error);
+    }];
+}
+
+- (PTNetToken *)accountChannels:(NSString *)token done:(PTAPIDictionaryBlock)done
+{
+    PTAPIDictionaryBlock callback = [[done copy] autorelease];
+
+    return [self callMethod:@"GET" route:@"acct/channels" query:nil body:nil token:token done:^(id json, NSError *error) {
+        PTCallDictionary(callback, json, error);
+    }];
+}
+
+- (PTNetToken *)accountWatchState:(NSString *)videoId token:(NSString *)token done:(PTAPIDictionaryBlock)done
+{
+    PTAPIDictionaryBlock callback = [[done copy] autorelease];
+    NSDictionary *q = [NSDictionary dictionaryWithObject:(videoId ? videoId : @"") forKey:@"v"];
+
+    return [self callMethod:@"GET" route:@"acct/watchstate" query:q body:nil token:token done:^(id json, NSError *error) {
+        PTCallDictionary(callback, json, error);
+    }];
+}
+
+- (PTNetToken *)accountSetLike:(NSString *)videoId status:(NSString *)status token:(NSString *)token done:(PTAPIDictionaryBlock)done
+{
+    PTAPIDictionaryBlock callback = [[done copy] autorelease];
+    NSDictionary *body = [NSDictionary dictionaryWithObjectsAndKeys:(videoId ? videoId : @""), @"v",
+                          (status ? status : @"none"), @"status", nil];
+
+    return [self callMethod:@"POST" route:@"acct/like" query:nil body:body token:token done:^(id json, NSError *error) {
+        PTCallDictionary(callback, json, error);
+    }];
+}
+
+- (PTNetToken *)accountSetSubscribed:(NSString *)channelId on:(BOOL)on token:(NSString *)token done:(PTAPIDictionaryBlock)done
+{
+    PTAPIDictionaryBlock callback = [[done copy] autorelease];
+    NSDictionary *body = [NSDictionary dictionaryWithObjectsAndKeys:(channelId ? channelId : @""), @"id",
+                          [NSNumber numberWithBool:on], @"on", nil];
+
+    return [self callMethod:@"POST" route:@"acct/subscribe" query:nil body:body token:token done:^(id json, NSError *error) {
+        PTCallDictionary(callback, json, error);
+    }];
+}
+
+- (PTNetToken *)accountEditPlaylist:(NSString *)playlistId video:(NSString *)videoId add:(BOOL)add token:(NSString *)token done:(PTAPIDictionaryBlock)done
+{
+    PTAPIDictionaryBlock callback = [[done copy] autorelease];
+    NSDictionary *body = [NSDictionary dictionaryWithObjectsAndKeys:(playlistId ? playlistId : @""), @"id",
+                          (videoId ? videoId : @""), @"v", [NSNumber numberWithBool:add], @"add", nil];
+
+    return [self callMethod:@"POST" route:@"acct/editplaylist" query:nil body:body token:token done:^(id json, NSError *error) {
+        PTCallDictionary(callback, json, error);
+    }];
+}
+
+- (PTNetToken *)accountTrackStart:(NSString *)videoId cpn:(NSString *)cpn position:(double)seconds token:(NSString *)token done:(PTAPIDictionaryBlock)done
+{
+    PTAPIDictionaryBlock callback = [[done copy] autorelease];
+    NSDictionary *body = [NSDictionary dictionaryWithObjectsAndKeys:(videoId ? videoId : @""), @"v",
+                          (cpn ? cpn : @""), @"cpn", [NSNumber numberWithDouble:(seconds > 0 ? seconds : 0)], @"position", nil];
+
+    return [self callMethod:@"POST" route:@"acct/track/start" query:nil body:body token:token done:^(id json, NSError *error) {
+        PTCallDictionary(callback, json, error);
+    }];
+}
+
+- (PTNetToken *)accountTrackEnd:(NSString *)watchtimeURL cpn:(NSString *)cpn from:(double)from to:(double)to token:(NSString *)token done:(PTAPIDictionaryBlock)done
+{
+    PTAPIDictionaryBlock callback = [[done copy] autorelease];
+    NSDictionary *body = [NSDictionary dictionaryWithObjectsAndKeys:(watchtimeURL ? watchtimeURL : @""), @"wt",
+                          (cpn ? cpn : @""), @"cpn", [NSNumber numberWithDouble:(from > 0 ? from : 0)], @"from",
+                          [NSNumber numberWithDouble:(to > 0 ? to : 0)], @"to", nil];
+
+    return [self callMethod:@"POST" route:@"acct/track/end" query:nil body:body token:token done:^(id json, NSError *error) {
+        PTCallDictionary(callback, json, error);
     }];
 }
 

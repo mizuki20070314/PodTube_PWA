@@ -17,6 +17,7 @@
 #import "PTTheme.h"
 #import "PTTopBar.h"
 #import "PTWatchController.h"
+#import "../Services/PTAccount.h"
 
 #define PT_TAB_COUNT 4
 #define PT_CHROME_ANIMATION 0.25
@@ -66,6 +67,8 @@ static PTRootController *PTRootInstance = nil;
                                                      name:PTMiniPlayerClosedNotification object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(languageChanged:)
                                                      name:PTUILanguageChangedNotification object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(accountActionFailed:)
+                                                     name:PTAccountActionFailedNotification object:nil];
     }
     return self;
 }
@@ -381,6 +384,12 @@ static PTRootController *PTRootInstance = nil;
     if ([self topController] != nil) {
         [PTRouter openCurrentWatchFrom:[self topController]];
     }
+}
+
+/* An account write failed (PTAccount has put the local state back): a toast, wherever the app is. */
+- (void)accountActionFailed:(NSNotification *)note
+{
+    [PTTheme toast:PTStr(@"account.actionFailed") inView:self.view];
 }
 
 /* The mini bar was closed (its ×): the watch pages of that video that wait in the stacks go too. A page that is on screen,

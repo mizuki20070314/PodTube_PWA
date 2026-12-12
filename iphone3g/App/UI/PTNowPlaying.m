@@ -4,6 +4,7 @@
 #import "PTNowPlaying.h"
 
 #import "../Library/PTLibrary.h"
+#import "../Services/PTAccountHistory.h"
 #import "../Services/PTPlayer.h"
 #import "../Services/PTJSON.h"
 #import "../Services/PTModels.h"
@@ -105,6 +106,9 @@ static NSString *const PTAutoplayDefaultOnKey = @"PTAutoplayDefaultOn";     /* s
     if ([vid length] == 0) {
         return;
     }
+    if (current != nil) {
+        [[PTAccountHistory shared] finishedAtPosition:[PTPlayer shared].currentTime];   /* the play before this one */
+    }
     [current release];
     current = [entry retain];
     [[PTLibrary shared] recordPlayback:entry];
@@ -112,6 +116,7 @@ static NSString *const PTAutoplayDefaultOnKey = @"PTAutoplayDefaultOn";     /* s
     pendingSeek = (resume > 15) ? resume : 0;
     [pendingId release];
     pendingId = [vid copy];
+    [[PTAccountHistory shared] startedVideo:vid position:pendingSeek];
     [self postChanged];
     [[PTPlayer shared] playVideoId:vid];
 }
@@ -123,6 +128,7 @@ static NSString *const PTAutoplayDefaultOnKey = @"PTAutoplayDefaultOn";     /* s
     if (cur != nil) {
         [[PTLibrary shared] savePosition:[PTPlayer shared].currentTime duration:dur forVideo:cur force:YES];
     }
+    [[PTAccountHistory shared] finishedAtPosition:[PTPlayer shared].currentTime];
     [[PTPlayer shared] stop];
     [current release];
     current = nil;
@@ -221,6 +227,7 @@ static NSString *const PTAutoplayDefaultOnKey = @"PTAutoplayDefaultOn";     /* s
     NSString *cur = [current pt_string:@"id"];
     if (cur != nil && [cur isEqualToString:a.videoId]) {
         [[PTLibrary shared] savePosition:0 duration:a.duration forVideo:cur force:YES];
+        [[PTAccountHistory shared] finishedAtPosition:a.duration];
         if ([PTNowPlaying autoplayEnabled]) {
             [self playNext];
         }

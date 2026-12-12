@@ -10,13 +10,17 @@
 #import "../Services/PTPlayer.h"
 #import "../Services/PTSettings.h"
 #import "PTStrings.h"
+#import "PTRouter.h"
+#import "PTSignInController.h"
+#import "../Services/PTAccount.h"
 #import "PTTheme.h"
 #import "PTToggle.h"
 
 NSString *const PTUILanguageChangedNotification = @"PTUILanguageChanged";
 
 enum {
-    PTSetSectionServer = 0,
+    PTSetSectionAccount = 0,
+    PTSetSectionServer,
     PTSetSectionDisplay,
     PTSetSectionData,
     PTSetSectionDiagnostics,
@@ -300,6 +304,7 @@ static NSArray *PTRegions(void)
 - (NSString *)sectionTitle:(NSInteger)section
 {
     switch (section) {
+        case PTSetSectionAccount: return PTStr(@"settings.account");
         case PTSetSectionServer: return PTStr(@"settings.server");
         case PTSetSectionDisplay: return PTStr(@"settings.display");
         case PTSetSectionData: return PTStr(@"settings.data");
@@ -326,6 +331,8 @@ static NSArray *PTRegions(void)
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section
 {
     switch (section) {
+        case PTSetSectionAccount:
+            return [[PTAccount shared] signedIn] ? 2 : 1;
         case PTSetSectionServer:
             return [self diagnosticsRow] + 1;
         case PTSetSectionDisplay: return 3;
@@ -350,6 +357,37 @@ static NSArray *PTRegions(void)
 
 /* The access key row: the field for typing the key, with its state drawn over it (the field's own placeholder does not
  * show on this theme). The state is never the key itself. */
+/* The account section: the sign-in while no account is signed in; the name, and the sign-out, when one is. */
+- (UITableViewCell *)accountCellAtRow:(NSInteger)row
+{
+    PTAccount *account = [PTAccount shared];
+    NSString *who;
+
+    if (![account signedIn]) {
+        return [self actionCell:PTStr(@"account.signIn") color:[PTTheme link]];
+    }
+    if (row == 0) {
+        who = [account profileName];
+        if ([who length] == 0) {
+            who = [account profileHandle];
+        }
+        return [self plainCell:PTStr(@"account.signedIn") value:who];
+    }
+    return [self actionCell:PTStr(@"account.signOut") color:[PTTheme text]];
+}
+
+- (void)accountRowTapped:(NSInteger)row
+{
+    PTAccount *account = [PTAccount shared];
+
+    if (![account signedIn]) {
+        [PTRouter pushController:[[[PTSignInController alloc] init] autorelease] from:self];
+    } else if (row == 1) {
+        [account signOut];
+        [table reloadData];
+    }
+}
+
 - (UITableViewCell *)keyCell
 {
     UITableViewCell *c = [self fieldCell:PTStr(@"settings.key") field:keyField];
@@ -417,6 +455,8 @@ static NSArray *PTRegions(void)
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip
 {
     switch (ip.section) {
+        case PTSetSectionAccount:
+            return [self accountCellAtRow:ip.row];
         case PTSetSectionServer: {
             if (ip.row == PTSetServerURL) {
                 return [self fieldCell:PTStr(@"settings.url") field:urlField];
@@ -486,6 +526,9 @@ static NSArray *PTRegions(void)
 {
     [tv deselectRowAtIndexPath:ip animated:YES];
     switch (ip.section) {
+        case PTSetSectionAccount:
+            [self accountRowTapped:ip.row];
+            break;
         case PTSetSectionServer:
             if ([self showsRemoveKey] && ip.row == 2) {
                 [self removeKey];

@@ -83,4 +83,25 @@ NSString *PTURLEncodeComponent(NSString *text);
  */
 - (PTNetToken *)resolveURL:(NSString *)url done:(PTAPIDictionaryBlock)done;
 
+/*
+ * The account (see PTAccount). The auth/* calls take no token. The acct/* calls take the account's access token, which
+ * the caller gets from PTAccount (tokenWithDone: or currentToken): it is sent as X-PT-Token and never logged.
+ * Answers are the server's dictionaries (see srv/podtube/api.py): status / accessToken / refreshToken / expiresIn for the
+ * sign-in, name / handle / avatar for the profile, channels for the subscriptions, like status and subscribed for the
+ * watch state. Errors: an account request the server refuses with code "auth" carries PTServerCodeKey "auth".
+ */
+- (PTNetToken *)deviceCodeDone:(PTAPIDictionaryBlock)done;
+- (PTNetToken *)pollDeviceCode:(NSString *)deviceCode done:(PTAPIDictionaryBlock)done;
+- (PTNetToken *)refreshToken:(NSString *)refresh done:(PTAPIDictionaryBlock)done;
+- (PTNetToken *)revokeToken:(NSString *)token done:(PTAPIDictionaryBlock)done;
+- (PTNetToken *)accountProfile:(NSString *)token done:(PTAPIDictionaryBlock)done;
+- (PTNetToken *)accountSubscriptions:(NSString *)token done:(PTAPIDictionaryBlock)done;
+- (PTNetToken *)accountChannels:(NSString *)token done:(PTAPIDictionaryBlock)done;
+- (PTNetToken *)accountWatchState:(NSString *)videoId token:(NSString *)token done:(PTAPIDictionaryBlock)done;
+- (PTNetToken *)accountSetLike:(NSString *)videoId status:(NSString *)status token:(NSString *)token done:(PTAPIDictionaryBlock)done;
+- (PTNetToken *)accountSetSubscribed:(NSString *)channelId on:(BOOL)on token:(NSString *)token done:(PTAPIDictionaryBlock)done;
+- (PTNetToken *)accountEditPlaylist:(NSString *)playlistId video:(NSString *)videoId add:(BOOL)add token:(NSString *)token done:(PTAPIDictionaryBlock)done;
+- (PTNetToken *)accountTrackStart:(NSString *)videoId cpn:(NSString *)cpn position:(double)seconds token:(NSString *)token done:(PTAPIDictionaryBlock)done;
+- (PTNetToken *)accountTrackEnd:(NSString *)watchtimeURL cpn:(NSString *)cpn from:(double)from to:(double)to token:(NSString *)token done:(PTAPIDictionaryBlock)done;
+
 @end

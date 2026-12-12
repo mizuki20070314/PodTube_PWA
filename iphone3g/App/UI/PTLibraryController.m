@@ -9,6 +9,8 @@
 #import "PTLibraryListController.h"
 #import "PTRouter.h"
 #import "PTSettingsController.h"
+#import "PTSignInController.h"
+#import "../Services/PTAccount.h"
 #import "PTStrings.h"
 #import "PTStripView.h"
 #import "PTTheme.h"
@@ -200,6 +202,10 @@
 @interface PTLibraryController () <PTLibraryHeaderDelegate>
 - (void)libraryChanged:(NSNotification *)note;
 - (void)reloadHeader;
+- (UIView *)containerWithAccount;
+- (UIView *)accountBlockWidth:(CGFloat)w;
+- (void)accountSignInTapped;
+- (void)accountSignOutTapped;
 @end
 
 @implementation PTLibraryController {
@@ -214,6 +220,8 @@
         self.pullToRefresh = NO;
         self.paginates = NO;
         self.emptyMessage = @"";
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(libraryChanged:)
+                                                     name:PTAccountChangedNotification object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(libraryChanged:)
                                                      name:PTLibraryChangedNotification object:nil];
     }
@@ -280,7 +288,93 @@
     }
     [header setHistory:shelf];
     [header layout];
-    self.table.tableHeaderView = header;
+    self.table.tableHeaderView = [self containerWithAccount];
+}
+
+/* The header: the account block on top, the shelf and the menu below it. */
+- (UIView *)containerWithAccount
+{
+    CGFloat w = header.frame.size.width;
+    UIView *block = [self accountBlockWidth:w];
+    CGFloat ah = block.frame.size.height;
+    UIView *box = [[[UIView alloc] initWithFrame:CGRectMake(0, 0, w, ah + header.frame.size.height)] autorelease];
+
+    box.backgroundColor = [PTTheme background];
+    header.frame = CGRectMake(0, ah, w, header.frame.size.height);
+    [box addSubview:block];
+    [box addSubview:header];
+    return box;
+}
+
+/* The account block: a hint and the sign-in button (a guest), or the name, the handle, and the sign-out button. */
+- (UIView *)accountBlockWidth:(CGFloat)w
+{
+    PTAccount *account = [PTAccount shared];
+    BOOL guest = ![account signedIn];
+    UIView *block = [[[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 0)] autorelease];
+    UILabel *title = [[[UILabel alloc] initWithFrame:CGRectZero] autorelease];
+    UILabel *sub = [[[UILabel alloc] initWithFrame:CGRectZero] autorelease];
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    CGFloat inner = w - 2 * 16.0;
+    CGFloat y = 14.0;
+    CGSize s;
+
+    block.backgroundColor = [PTTheme background];
+    title.backgroundColor = [UIColor clearColor];
+    title.font = [UIFont boldSystemFontOfSize:16];
+    title.textColor = [PTTheme text];
+    title.numberOfLines = 0;
+    sub.backgroundColor = [UIColor clearColor];
+    sub.font = guest ? [PTTheme bodyFont] : [PTTheme metaFont];
+    sub.textColor = [PTTheme secondaryText];
+    sub.numberOfLines = 0;
+    if (guest) {
+        title.text = @"";
+        sub.text = PTStr(@"account.signInHint");
+    } else {
+        title.text = ([[account profileName] length] > 0) ? [account profileName] : PTStr(@"account.signedIn");
+        sub.text = [account profileHandle];
+    }
+    [block addSubview:title];
+    [block addSubview:sub];
+    [block addSubview:button];
+    button.titleLabel.font = [PTTheme pillFont];
+    [button setBackgroundImage:(guest ? [PTTheme pillWhite] : [PTTheme pillSurface]) forState:UIControlStateNormal];
+    [button setTitleColor:(guest ? [UIColor blackColor] : [PTTheme text]) forState:UIControlStateNormal];
+    [button setTitle:(guest ? PTStr(@"account.signIn") : PTStr(@"account.signOut")) forState:UIControlStateNormal];
+    [button addTarget:self action:(guest ? @selector(accountSignInTapped) : @selector(accountSignOutTapped))
+     forControlEvents:UIControlEventTouchUpInside];
+
+    if ([title.text length] > 0) {
+        s = [title.text sizeWithFont:title.font constrainedToSize:CGSizeMake(inner, 2000)
+                       lineBreakMode:UILineBreakModeWordWrap];
+        title.frame = CGRectMake(16, y, inner, ceil(s.height));
+        y += ceil(s.height) + 4;
+    } else {
+        title.hidden = YES;
+    }
+    if ([sub.text length] > 0) {
+        s = [sub.text sizeWithFont:sub.font constrainedToSize:CGSizeMake(inner, 2000)
+                     lineBreakMode:UILineBreakModeWordWrap];
+        sub.frame = CGRectMake(16, y, inner, ceil(s.height));
+        y += ceil(s.height) + 12;
+    } else {
+        sub.hidden = YES;
+    }
+    button.frame = CGRectMake(16, y, inner, 36);
+    y += 36 + 14;
+    block.frame = CGRectMake(0, 0, w, y);
+    return block;
+}
+
+- (void)accountSignInTapped
+{
+    [PTRouter pushController:[[[PTSignInController alloc] init] autorelease] from:self];
+}
+
+- (void)accountSignOutTapped
+{
+    [[PTAccount shared] signOut];
 }
 
 /* The menu and the shelf (the rows of the list are none: the tab is the header). */

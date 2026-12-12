@@ -4,6 +4,7 @@
 #import "PTChannelController.h"
 
 #import "../Library/PTLibrary.h"
+#import "../Services/PTAccount.h"
 #import "../Services/PTAPI.h"
 #import "../Services/PTErrors.h"
 #import "../Services/PTImageCache.h"
@@ -227,6 +228,7 @@ static BOOL PTTitleMatches(NSString *title, NSString *a, NSString *b)
                        (avatarURL != nil ? avatarURL : @""), @"avatar", nil];
     [[PTLibrary shared] toggleSubscription:e];
     [self refreshHeader];
+    [[PTAccount shared] syncSubscription:e on:[[PTLibrary shared] isSubscribed:[e pt_string:@"id"]]];
 }
 
 - (void)segmentChanged

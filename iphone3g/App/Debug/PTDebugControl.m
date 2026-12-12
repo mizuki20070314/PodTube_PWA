@@ -12,6 +12,7 @@
 #import "../Services/PTAPI.h"
 #import "../Services/PTPlayer.h"
 #import "../Services/PTJSON.h"
+#import "../Services/PTAccount.h"
 #import "../Services/PTSettings.h"
 #import "../UI/PTListRow.h"
 #import "../UI/PTNowPlaying.h"
@@ -19,6 +20,7 @@
 #import "../UI/PTRouter.h"
 #import "../UI/PTSearchController.h"
 #import "../UI/PTSettingsController.h"
+#import "../UI/PTSignInController.h"
 #import "../UI/PTWatchController.h"
 #import "../UI/PTMiniPlayer.h"
 #import "../UI/PTLibraryListController.h"
@@ -260,6 +262,14 @@
     [d setObject:[NSNumber numberWithInt:(int)[[PTRootController shared] selectedIndex]] forKey:@"tab"];
     [d setObject:stack forKey:@"stack"];
     [d setObject:[NSNumber numberWithInt:(int)a.state] forKey:@"state"];
+    {
+        /* the account: flags only (never a token) */
+        NSMutableDictionary *acct = [NSMutableDictionary dictionaryWithCapacity:2];
+
+        [acct setObject:[NSNumber numberWithBool:[[PTAccount shared] signedIn]] forKey:@"signedIn"];
+        [acct setObject:[NSNumber numberWithBool:[[PTAccount shared] demo]] forKey:@"demo"];
+        [d setObject:acct forKey:@"account"];
+    }
     [audio setObject:(a.videoId != nil ? a.videoId : @"") forKey:@"videoId"];
     [audio setObject:[NSNumber numberWithDouble:a.currentTime] forKey:@"time"];
     [audio setObject:[NSNumber numberWithDouble:a.duration] forKey:@"duration"];
@@ -328,6 +338,9 @@
             [s autorelease];
             [PTRouter pushController:[s retain] from:from];
             [s submit:arg];
+        } else if ([kind isEqualToString:@"signin"]) {
+            /* the sign-in screen: it asks the server for a code, and waits there (nothing is signed in unless approved) */
+            [PTRouter pushController:[[PTSignInController alloc] init] from:from];
         } else if ([kind isEqualToString:@"settings"]) {
             /* the settings are pushed on the selected tab (the gear on the library tab, or the top bar's icon) */
             [PTRouter pushController:[[PTSettingsController alloc] init] from:from];
@@ -377,6 +390,9 @@
         [[PTPlayer shared] settingsChanged];
     } else if ([cmd isEqualToString:@"fullscreen"] && [w count] > 1) {
         [[PTPlayer shared] setFullscreen:[[w objectAtIndex:1] isEqualToString:@"on"]];
+    } else if ([cmd isEqualToString:@"demoaccount"] && [w count] > 1) {
+        /* the demo account: demo name and channels, no account requests; in memory only (not kept after a restart) */
+        [[PTAccount shared] setDemo:[[w objectAtIndex:1] isEqualToString:@"on"]];
     } else if ([cmd isEqualToString:@"closemini"]) {
         [[PTMiniPlayer shared] closeFromReason:@"closemini"];
     } else if ([cmd isEqualToString:@"tappicture"]) {

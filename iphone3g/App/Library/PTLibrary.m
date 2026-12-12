@@ -300,6 +300,25 @@ NSString *const PTLibraryChangedNotification = @"PTLibraryChanged";
     return YES;
 }
 
+/* The channels of the signed-in account (dictionaries with id, name, avatar) that are not subscribed here yet are added. */
+- (void)mergeChannels:(NSArray *)channels
+{
+    NSUInteger i;
+
+    for (i = 0; channels != nil && i < [channels count]; i++) {
+        id c = [channels objectAtIndex:i];
+        NSString *cid;
+
+        if (![c isKindOfClass:[NSDictionary class]]) {
+            continue;
+        }
+        cid = [(NSDictionary *)c objectForKey:@"id"];
+        if ([cid isKindOfClass:[NSString class]] && [cid length] > 0 && ![self isSubscribed:cid]) {
+            [self toggleSubscription:(NSDictionary *)c];
+        }
+    }
+}
+
 - (void)flush
 {
     if (dirtyHistory) {
