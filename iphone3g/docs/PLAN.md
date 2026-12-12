@@ -264,7 +264,8 @@ Risks on iOS 4.2.1 / armv6 (not testable on the PC; the device self-test is the 
   `PTAUDIO` lines).
 - AudioQueue with implicit HE-AAC in ADTS (not used by default, but the fallback can pick it).
 - `objc_setProperty` is imported (copy and retain setters). It is in the 4.3 SDK's libobjc; it must be in the 4.2.1 runtime too.
-- Background audio needs `UIBackgroundModes = audio` (set) and the MediaPlayback session (set). Not verified on the device.
+- Background audio needs `UIBackgroundModes = audio` (set) and the MediaPlayback session (set). On the device (2026-12-12)
+  it does not hold: the app is suspended in the background even with the audio playing. See the last section.
 - No MPNowPlayingInfoCenter (iOS 5). Remote-control events are for the UI to wire (`togglePlayPause`).
 - Blocks use the libSystem runtime (no libdispatch calls are made by these services).
 
@@ -336,7 +337,7 @@ What the earlier route built (see the files in `App/Core/pt_yt.*`, `pt_proxy.*`,
     frame in 40 s, the proxy answered 4xx/5xx after the movie started, or the movie stalls for 20 s;
   - the watch page leaving the screen moves the video to audio (the mini player shows it);
   - going to the background moves the video to audio and starts a background task so that the audio can
-    start (UIBackgroundModes audio; **not verified on the device**). Coming back to the foreground
+    start (UIBackgroundModes audio; on the device the app is suspended in the background: see the last section). Coming back to the foreground
     returns to video if the video was playing and its page is on screen;
   - a switch from audio to video keeps the audio's pause state.
 - Settings: `映像を再生する` (default ON, NSUserDefaults `PTVideoEnabled`). Debug: `videomode on|off`,
@@ -419,3 +420,63 @@ Decisions made for the UI (not in the plan above):
 - Lists keep at most 200 rows. The UI language is the same setting as the server language (PTSettings
   `language`): it changes the strings at once; screens already open keep their titles until they reload.
 - Watch later and subscriptions are local (there is no sign-in in this phase).
+
+## Device check of 2026-12-12 (evening): what was fixed, and what is not
+
+Builds: iphone3g commits 008e290 .. 18b1d2f. Every one passed CI with 29 of 29 gates. Each was deployed with `dev.py deploy`
+and checked with `ctl.py` and the log (`dev.py syslog`).
+
+Fixed, and seen on the device:
+- **Channel and playlist pages were empty.** A pushed controller gets no viewWillAppear or viewDidAppear on the 3G: the
+  tabs' navigation controllers are not contained, so UIKit does not forward them. The first load of those pages was in
+  viewDidAppear, so nothing ever asked. Now the root forwards appearance to the pushed screens of the selected tab
+  (UINavigationControllerDelegate, `PTRootController`), and the channel and playlist ask for their first page in
+  viewDidLoad. Checked: `PTCHANNEL ...: name 5, tabs 3`; the channel header, the tabs and the video rows show.
+  `PTPLAYLIST ...: title 13, first page items 20`; the playlist title, count, すべて再生 and the rows show.
+- The **comments** screen (pushed) had the same fault and now loads (1675 comments on the test video).
+- The **settings** access-key row shows its state over the field (config.plist, 設定済み or 未設定). The field's own
+  placeholder does not show on this theme. The key itself is never shown.
+- The **watch page**: the picture and its transport are pinned above the list (the list's top inset is the picture's
+  height, `topInset`), and the related list scrolls under it. Checked: the offset is -180 and the cards pass under the
+  picture. The mini bar is hidden while a watch page is on screen and shown on other screens while audio is loaded.
+  A screen pushed over the watch page takes its video to audio at the same position (checked: "to audio at 116.3 s",
+  audio "playing from 116.25 s").
+- **Stacks**: opening a watch page while one is in the stack reuses it (checked: Home, Watch after two videos).
+  A tap on the selected tab (and `ctl.py tab N` for the current tab) pops it to its root and scrolls to the top (checked).
+  The mini bar returns to the watch page that is in a stack, or opens a new one.
+- **Autoplay**: the 13 s Short ended at 12.9 of 12.9 s and the next related video started (checked: `PTAUTO next video`,
+  `PTVIDEO start`). The row reads 次の動画 at the left and 自動再生 with its toggle at the right. The default is ON; a
+  choice saved by an earlier build (the switch had no default) is reset to ON once (`PTAutoplayDefaultOn`).
+- **Video position**: a movie clock that reads NaN or negative is replaced by the last usable position, moved on by the
+  wall clock while the video plays, and clamped to [0, duration]. The transcoded stream reports a NaN duration (the logs
+  say "of nan s"); the positions in the logs are sane. The -192 s case did not come back in these tests.
+- **History avatars**: each history entry keeps its channel's avatar URL from now on (older entries have none and show
+  none). Checked: the new entry shows its round avatar.
+- **Thumbnails**: i.ytimg.com is fetched over plain HTTP (the same bytes answer 200, no redirect; the TLS handshake costs
+  the ARM11 about a second). Not timed on the device.
+- **Shorts**: the list asks for up to four home pages while it has fewer than 24 Shorts. This account's home feed holds
+  only two Shorts, so the list still shows two. A real fix needs more Shorts from the server (`reel/seq` gives about
+  eight ids per seed; each needs a `reel/item` call), which means a server batch route. Not done.
+
+NOT fixed: background audio.
+- Facts measured on the device (iOS 4.2.1, the app as deployed):
+  - `beginBackgroundTaskWithExpirationHandler` is refused while the video or the audio plays (`backgroundTimeRemaining`
+    is DBL_MAX). The system pauses a movie with a picture when the app leaves the foreground, and a video cannot play in
+    the background (Cocoa with Love, iOS 4.3 measurements; the same here).
+  - Audio only (no movie, the AudioQueue playing, `UIBackgroundModes = audio` in the device's Info.plist, checked, and
+    `UIApplicationExitsOnSuspend` NO): after `uiopen http://example.com/` the process stops logging within about 2 s and
+    does not answer the debug control for 45 s or more. The "PTAUDIO alive" line (every 20 s) stops: the process is
+    suspended, not running. So the audio background mode does not keep this app alive on the device, even with audible
+    (not muted) audio.
+  - The `uiopen` path does not deliver applicationWillResignActive (the log shows "leaving the foreground (background)"
+    with no resign line). The Home button path does deliver it, and was not testable from the PC.
+- What was built for it (kept, untested to a working result): a muted shadow of the video's audio (`PTPlayer`, the
+  AudioQueue runs at volume 0 while the picture plays, so the app is an audio app at the moment it leaves the
+  foreground); the shadow is unmuted before the movie is torn down; the audio session is set to MediaPlayback and made
+  active again after the movie stops (`PTAudioPlayer reactivateSession`); the audio start retries while the output
+  refuses (`startOutput`). The shadow costs a second audio stream while the video plays (two play answers per video).
+- Not tested: the lock screen. The app keeps its remote-control registration (`beginReceivingRemoteControlEvents`).
+
+Not verified on the device (no debug command reaches them): the ⋮ menu actions, subscribing and 登録チャンネル (subsfeed),
+pull-to-refresh, a 10-minute memory run. Resident memory stayed at 9 to 15 MB through the tests above, and `dev.py crashes`
+listed no new report.

@@ -211,3 +211,40 @@ ctl.py back
   style (no tint on iOS 4).
 - **The seek bar** is drawn (`PTSeekBar`): the iOS 4 slider cannot be tinted red.
 - **Comments** show the first page on the card (one request) and the list pages after that (continuation).
+
+## Changes of 2026-12-12 (device-checked; see PLAN.md, the last section)
+
+Appearance: a pushed screen of the selected tab gets viewWillAppear before it appears and viewDidAppear after it
+(`PTRootController`, the navigation delegate; the view is loaded first). The tabs' root screens still get `appearTop`.
+Screens that load in viewDidAppear (comments, settings) therefore load on the 3G. Channel and playlist load in viewDidLoad.
+
+Watch page:
+- The picture and its transport (`videoArea`) are pinned at the top of the screen, above the list. The list's top
+  inset is the picture's height (`PTFeedController topInset`, overridden by the watch page). The header (title, pills,
+  channel row, comments card, autoplay row) starts below the picture and scrolls under it. The movie's view goes into
+  the pinned area.
+- The autoplay row: 次の動画 at the left, 自動再生 (`watch.autoplayToggle`) and the toggle at the right. The toggle is
+  ON by default (a choice saved by an earlier build is reset once). The choice is written at once.
+- When the related list is empty (a Short has none), the server's autoplay candidate is the next video.
+- The page's video is wanted only while the page is on screen. `setOnScreen:` is the single switch: the root calls it
+  when the watch page becomes the top of the selected tab, and when it stops being the top (another screen pushed over
+  it, another tab, the app in the background). On: the mini bar hides and the video starts if nothing plays it. Off: the
+  video goes to audio at its position and the mini bar shows it.
+- The comments card opens the comments screen (also `ctl.py comments`).
+
+Navigation:
+- A watch page that is already in the stack is reused by PTRouter (its fields change, the stack pops to it).
+- A tap on the selected tab (the tab bar, or `ctl.py tab N` for the current tab) pops that tab to its root and scrolls the
+  root to the top. `ctl.py tab N` takes the animation off (screenshots).
+- The mini bar opens the watch page that is in a stack (its tab is selected and the stack pops to it), else a new one.
+
+Other screens:
+- Channel: the header (name, subscribers, avatar, subscribe pill) and the 動画 / 再生リスト segments. The first page is
+  the 動画 tab (channeltab); when that tab is empty the channel's home page is shown.
+- Playlist: title, owner and count, すべて再生, the rows. Both answer a missing object with a retry, not an empty list.
+- Settings: the access-key row shows the state (config.plist, 設定済み or 未設定) over the field, while the field is
+  empty and not being edited.
+- Shorts: up to four home pages are asked for while the list has fewer than 24 Shorts.
+- History: each entry keeps its channel's avatar (new entries only).
+
+Debug control (additions): `comments` (the comments screen of the watch page on top); `tab N` is a tap (see above).
