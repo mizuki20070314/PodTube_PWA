@@ -1271,7 +1271,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 
 /* ---- the transport's auto-hide ----
  * The rules of the original app's PlayerControls: while the video plays, the transport (play, the 10 s buttons, the time
- * and the seek bar) hides PT_CONTROLS_HIDE_DELAY seconds after playback starts or after the last touch. A tap on the
+ * and the seek bar, and the chevron) hides PT_CONTROLS_HIDE_DELAY seconds after playback starts or after the last touch. A tap on the
  * picture toggles it. Paused, loading, buffering, failed or ended, it stays visible. */
 #define PT_CONTROLS_HIDE_DELAY 3.0
 
@@ -1318,12 +1318,14 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     backButton.alpha = a;
     forwardButton.alpha = a;
     bottomStrip.alpha = a;
+    closeButton.alpha = a;                  /* the chevron goes with the transport (one animation) */
     [UIView commitAnimations];
     /* hidden, the transport takes no touch: the picture's tap gets it */
     playButton.userInteractionEnabled = shown;
     backButton.userInteractionEnabled = shown;
     forwardButton.userInteractionEnabled = shown;
     bottomStrip.userInteractionEnabled = shown;
+    closeButton.userInteractionEnabled = shown;
 }
 
 - (void)scheduleHideControls
@@ -1385,6 +1387,11 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 {
     NSLog(@"PTCONTROLS tap play (debug)");
     [playButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+}
+
+- (BOOL)chevronVisible
+{
+    return closeButton != nil && closeButton.alpha > 0.5f;
 }
 
 - (BOOL)pictureControlsVisible

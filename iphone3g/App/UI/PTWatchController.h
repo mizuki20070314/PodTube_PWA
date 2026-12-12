@@ -31,6 +31,8 @@
 - (void)debugTapPicture;
 - (void)debugTapPlay;
 - (BOOL)pictureControlsVisible;
+/* the chevron (leave to the mini player) is shown with the transport: its alpha is over one half */
+- (BOOL)chevronVisible;
 
 /* The video this page shows (nil before one is set). The mini bar's × uses it to release the page. */
 - (NSString *)pageVideoId;

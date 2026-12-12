@@ -265,6 +265,7 @@ static NSString *PTAccountText(NSDictionary *d, NSString *key)
             }
             [self save];
             [self answerWaitingWithToken:accessToken error:nil];
+            [self postChanged];          /* the token is back: a screen that waited for it (or fell back) loads again */
         } else if ([status isEqualToString:@"revoked"]) {
             NSLog(@"PTACCOUNT revoked at Google: signed out here");
             [self forgetAccount];
@@ -286,6 +287,54 @@ static NSString *PTAccountText(NSDictionary *d, NSString *key)
         PTAccountTokenBlock call = [calls objectAtIndex:i];
 
         call(token, error);
+    }
+}
+
+/* ---- the first home load ---- */
+
+- (NSString *)homeModeNow
+{
+    return ([self signedIn] && ![self demo]) ? @"account" : @"guest";
+}
+
+- (void)readyWithTimeout:(NSTimeInterval)seconds done:(PTAccountReadyBlock)done
+{
+    __block BOOL answered = NO;
+    PTAccountReadyBlock finish = [[done copy] autorelease];
+    PTAccountReadyBlock once = [[^(NSString *token, NSString *reason) {
+        if (!answered) {
+            answered = YES;
+            finish(token, reason);
+        }
+    } copy] autorelease];
+    BOOL valid = [self accessTokenValid];
+
+    if (demoOn) {
+        once(nil, @"demo");
+        return;
+    }
+    if ([refreshToken length] == 0) {
+        once(nil, @"guest");
+        return;
+    }
+    /* the timeout answers only if the token has not come back first (once() keeps the first answer) */
+    [self performSelector:@selector(readyTimedOut:)
+               withObject:[NSDictionary dictionaryWithObject:once forKey:@"once"] afterDelay:seconds];
+    [self tokenWithDone:^(NSString *token, NSError *error) {
+        if (token != nil) {
+            once(token, valid ? @"token" : @"refreshed");
+        } else {
+            once(nil, @"refresh failed");
+        }
+    }];
+}
+
+- (void)readyTimedOut:(NSDictionary *)waiter
+{
+    PTAccountReadyBlock once = [waiter objectForKey:@"once"];
+
+    if (once != nil) {
+        once(nil, @"timeout");
     }
 }
 

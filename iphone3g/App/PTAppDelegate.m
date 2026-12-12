@@ -29,13 +29,13 @@
     /* reads the provisioning file (server, key, selftest, debug) before anything else uses the settings */
     NSLog(@"PTAPP launch %@", [[PTSettings shared] summary]);
 
+    /* the saved Google account is restored before the first screen asks for its feed (the home waits for it too) */
+    [[PTAccount shared] start];
+
     root = [[PTRootController alloc] init];
     self.window.rootViewController = root;
     [root release];
     [self.window makeKeyAndVisible];
-
-    /* the saved Google account (if any): its profile and its channels are read again */
-    [[PTAccount shared] start];
 
     /* the lock screen and the headphone buttons; the root controller is the first responder */
     [application beginReceivingRemoteControlEvents];

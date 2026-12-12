@@ -4,9 +4,14 @@
 #import "PTShortsController.h"
 
 #import "../Library/PTLibrary.h"
+#import "../Services/PTAccount.h"
 #import "../Services/PTAPI.h"
 #import "../Services/PTModels.h"
 #import "PTStrings.h"
+
+/* the first load waits for the account (see PTHomeController): the account's Shorts when a sign-in is restored */
+#define PT_SHORTS_ACCOUNT_WAIT 6.0
+static NSString *PTShortsModeLast = nil;      /* "account" or "guest": the mode of the last load sent */
 
 /* The Shorts of a page: the videos of its shelves (all Shorts), and the single videos marked as Shorts. The
  * page's continuation is kept, so the next page can be asked for. */
@@ -52,18 +57,48 @@ static PTFeed *PTShortsOnly(PTFeed *feed)
     if (self) {
         self.title = PTStr(@"tab.shorts");
         self.emptyMessage = PTStr(@"shorts.empty");
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(accountChanged:)
+                                                     name:PTAccountChangedNotification object:nil];
     }
     return self;
 }
 
+- (void)dealloc
+{
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [super dealloc];
+}
+
 - (PTNetToken *)requestFirstPage:(PTAPIFeedBlock)done
 {
+    PTAPIFeedBlock finish = [[done copy] autorelease];
     NSArray *seen = [[PTLibrary shared] recentVideoIds:50];
-    return [[PTAPI shared] homeSeen:seen fresh:NO done:^(PTFeed *feed, NSError *error) {
-        if (done) {
-            done(error ? nil : PTShortsOnly(feed), error);
-        }
+
+    /* the account first (see PTHomeController): the request waits for the restored token, or falls back to the guest feed */
+    [[PTAccount shared] readyWithTimeout:PT_SHORTS_ACCOUNT_WAIT done:^(NSString *token, NSString *reason) {
+        NSString *mode = (token != nil) ? @"account" : @"guest";
+
+        [PTShortsModeLast release];
+        PTShortsModeLast = [mode copy];
+        NSLog(@"PTSHORTS load as %@ (%@)", mode, reason);
+        [[PTAPI shared] homeSeen:seen fresh:NO token:token done:^(PTFeed *feed, NSError *error) {
+            if (finish) {
+                finish(error ? nil : PTShortsOnly(feed), error);
+            }
+        }];
     }];
+    return nil;
+}
+
+/* The account changed: the Shorts load again when the mode they were loaded in is not the one the account gives now. */
+- (void)accountChanged:(NSNotification *)note
+{
+    NSString *now = [[PTAccount shared] homeModeNow];
+
+    if (PTShortsModeLast != nil && self.isViewLoaded && ![now isEqualToString:PTShortsModeLast]) {
+        NSLog(@"PTSHORTS mode is %@ (was %@): loading again", now, PTShortsModeLast);
+        [self reloadFromStart];
+    }
 }
 
 - (void)reloadFromStart

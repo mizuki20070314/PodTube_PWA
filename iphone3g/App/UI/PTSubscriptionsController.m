@@ -34,6 +34,8 @@
         self.title = PTStr(@"tab.subs");
         self.emptyMessage = PTStr(@"subs.empty");
         self.paginates = NO;
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(accountChanged:)
+                                                     name:PTAccountChangedNotification object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(libraryChanged:)
                                                      name:PTLibraryChangedNotification object:nil];
     }
@@ -110,6 +112,16 @@
         [self layoutHead];
     }
     return changed;
+}
+
+/* The account changed (a sign-in, a sign-out, the token restored): the feed loads again, since the channels of the account
+ * come and go with it. Once the feed has been loaded (the first load is the viewDidAppear's). */
+- (void)accountChanged:(NSNotification *)note
+{
+    if (self.isViewLoaded && !self.loadingFirst) {
+        NSLog(@"PTSUBS account changed: loading again");
+        [self reloadFromStart];
+    }
 }
 
 /* Reloads only while this tab's screen is on top; viewDidAppear checks the channels again otherwise. */

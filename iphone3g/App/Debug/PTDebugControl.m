@@ -21,6 +21,7 @@
 #import "../UI/PTSearchController.h"
 #import "../UI/PTSettingsController.h"
 #import "../UI/PTSignInController.h"
+#import "../UI/PTHomeController.h"
 #import "../UI/PTWatchController.h"
 #import "../UI/PTMiniPlayer.h"
 #import "../UI/PTLibraryListController.h"
@@ -269,6 +270,8 @@
         [acct setObject:[NSNumber numberWithBool:[[PTAccount shared] signedIn]] forKey:@"signedIn"];
         [acct setObject:[NSNumber numberWithBool:[[PTAccount shared] demo]] forKey:@"demo"];
         [d setObject:acct forKey:@"account"];
+        /* the mode of the last home request: "account", "guest", or "none" */
+        [d setObject:[PTHomeController lastMode] forKey:@"homeMode"];
     }
     [audio setObject:(a.videoId != nil ? a.videoId : @"") forKey:@"videoId"];
     [audio setObject:[NSNumber numberWithDouble:a.currentTime] forKey:@"time"];
@@ -288,6 +291,7 @@
     [d setObject:(lastError != nil ? lastError : @"") forKey:@"lastError"];
     if ([self visibleWatch] != nil) {
         [d setObject:[NSNumber numberWithBool:[[self visibleWatch] pictureControlsVisible]] forKey:@"controlsVisible"];
+        [d setObject:[NSNumber numberWithBool:[[self visibleWatch] chevronVisible]] forKey:@"chevronVisible"];
     }
     NSData *json = [PTJSON dataWithObject:d];
     if (json != nil) {

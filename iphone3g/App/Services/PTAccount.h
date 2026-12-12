@@ -26,6 +26,11 @@ typedef void (^PTAccountReplyBlock)(NSDictionary *reply, NSError *error);
 typedef void (^PTAccountWriteBlock)(NSString *token, PTAccountReplyBlock reply);
 typedef void (^PTAccountDoneBlock)(NSError *error);
 
+/* The account state a first home load waits for: the token when a sign-in is saved (refreshed first if it has to be), else
+ * the reason: "guest" (none saved), "demo", "refresh failed", or "timeout" (no answer within the seconds). done runs once,
+ * on the main thread; the token is nil for every reason but the first. */
+typedef void (^PTAccountReadyBlock)(NSString *token, NSString *reason);
+
 @interface PTAccount : NSObject
 
 + (PTAccount *)shared;
@@ -84,5 +89,11 @@ typedef void (^PTAccountDoneBlock)(NSError *error);
  * profile and channel answers come a moment later, as the real ones do. Nothing is saved and no request is made, so a
  * saved sign-in is not touched. */
 - (void)simulateSignIn;
+
+/* See PTAccountReadyBlock. Used by the first load of Home (and Shorts): the feed waits for the account. */
+- (void)readyWithTimeout:(NSTimeInterval)seconds done:(PTAccountReadyBlock)done;
+
+/* The mode of the home feed the account gives now: "account" (a sign-in is saved, and this is not the demo) or "guest". */
+- (NSString *)homeModeNow;
 
 @end

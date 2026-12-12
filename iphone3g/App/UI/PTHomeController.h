@@ -6,4 +6,7 @@
 
 @interface PTHomeController : PTFeedController
 
+/* The mode of the last home request sent: "account", "guest", or "none" before any (the debug state's homeMode). */
++ (NSString *)lastMode;
+
 @end

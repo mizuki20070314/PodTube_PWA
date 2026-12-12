@@ -30,6 +30,8 @@ NSString *PTURLEncodeComponent(NSString *text);
 
 /* home (POST): seen is a list of video ids to move to the back; fresh asks for a new visitor. */
 - (PTNetToken *)homeSeen:(NSArray *)seenVideoIds fresh:(BOOL)fresh done:(PTAPIFeedBlock)done;
+/* the same with the account's token given by the caller (nil: the guest feed); the caller has waited for the token */
+- (PTNetToken *)homeSeen:(NSArray *)seenVideoIds fresh:(BOOL)fresh token:(NSString *)token done:(PTAPIFeedBlock)done;
 
 /* continuation (POST): the next page of a feed. endpoint is the feed's "endpoint" ("browse", "tv" or "comments"). */
 - (PTNetToken *)continuation:(NSString *)token endpoint:(NSString *)endpoint done:(PTAPIFeedBlock)done;

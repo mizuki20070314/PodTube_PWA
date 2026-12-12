@@ -232,7 +232,14 @@ static NSString *PTNumberString(NSInteger value)
     }];
 }
 
+/* The home feed with the account's token as it is now (nil while none is valid: the guest feed). */
 - (PTNetToken *)homeSeen:(NSArray *)seenVideoIds fresh:(BOOL)fresh done:(PTAPIFeedBlock)done
+{
+    return [self homeSeen:seenVideoIds fresh:fresh token:[[PTAccount shared] currentToken] done:done];
+}
+
+/* token: the account's access token for this load (nil: the guest feed). */
+- (PTNetToken *)homeSeen:(NSArray *)seenVideoIds fresh:(BOOL)fresh token:(NSString *)token done:(PTAPIFeedBlock)done
 {
     NSMutableArray *seen = [NSMutableArray arrayWithCapacity:[seenVideoIds count]];
     NSUInteger i;
@@ -246,8 +253,8 @@ static NSString *PTNumberString(NSInteger value)
     }
     NSDictionary *body = [NSDictionary dictionaryWithObjectsAndKeys:seen, @"seen",
                           [NSNumber numberWithBool:fresh], @"fresh", nil];
-    /* the account's recommendations when signed in (the token is read here: a valid one, else none for this load) */
-    return [self callMethod:@"POST" route:@"home" query:nil body:body token:[[PTAccount shared] currentToken]
+    /* the account's recommendations when a token is given (the caller has waited for it: see PTAccount readyWithTimeout:) */
+    return [self callMethod:@"POST" route:@"home" query:nil body:body token:token
                        done:^(id json, NSError *error) {
         if (callback) {
             callback(error ? nil : [PTFeed feedWithDictionary:PTAsDict(json)], error);
