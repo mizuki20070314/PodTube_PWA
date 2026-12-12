@@ -434,7 +434,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     if ([base hasPrefix:@"https://"]) {
         base = [@"http://" stringByAppendingString:[base substringFromIndex:[@"https://" length]]];
     }
-    return [base stringByAppendingString:@"index.m3u8"];
+    return [base stringByAppendingString:@"master.m3u8"];      /* one variant, with its RESOLUTION (480x270) */
 }
 
 - (void)switchAudioToVideo

@@ -100,6 +100,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     BOOL descExpanded;
     BOOL sliderDragging;
     BOOL visibleCounted;
+    BOOL pageOnScreen;           /* from viewWillAppear to viewDidDisappear (or dealloc): the video goes back to audio */
     PTNetToken *artToken;
     PTNetToken *avatarToken;
     PTNetToken *commentToken;
@@ -180,6 +181,12 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 - (void)dealloc
 {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    if (pageOnScreen) {
+        /* released without viewDidDisappear (the debug control's non-animated pop did that on the device, 2026-12-12):
+         * the video still goes back to audio */
+        pageOnScreen = NO;
+        [[PTPlayer shared] watchPageHidden:videoId];
+    }
     if (visibleCounted) {
         [PTMiniPlayer watchPageDisappeared];
     }
@@ -772,6 +779,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
+    pageOnScreen = YES;
     [[PTPlayer shared] watchPageShowing:videoId];
 }
 
@@ -787,6 +795,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 - (void)viewDidDisappear:(BOOL)animated
 {
     [super viewDidDisappear:animated];
+    pageOnScreen = NO;
     [[PTPlayer shared] watchPageHidden:videoId];      /* the video goes back to audio when its page is gone */
     if (visibleCounted) {
         visibleCounted = NO;

@@ -65,7 +65,9 @@
 - (void)movieFinished:(NSNotification *)note
 {
     NSNumber *reason = [[note userInfo] objectForKey:MPMoviePlayerPlaybackDidFinishReasonUserInfoKey];
-    BOOL failed = ([reason integerValue] == MPMovieFinishReasonPlaybackError);
+    /* only the end of the movie is an end: an error, or a stop by the user or the system (MPMovieFinishReasonUserExited)
+     * hands the video back to audio at its position instead of starting the next video */
+    BOOL failed = ([reason integerValue] != MPMovieFinishReasonPlaybackEnded);
 
     if (movie != nil && [delegate respondsToSelector:@selector(videoPlayerFinished:failed:)]) {
         [delegate videoPlayerFinished:self failed:failed];

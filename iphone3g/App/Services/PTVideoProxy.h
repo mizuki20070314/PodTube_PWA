@@ -19,7 +19,7 @@
 - (NSURL *)URLForRemoteURL:(NSString *)remoteURL length:(long long)length token:(NSString **)token;
 
 /* The baseline rendition (HLS) of a session: base is the URL of its directory, ending in '/'. The movie reads the
- * returned URL (http://127.0.0.1:<port>/h/<token>/index.m3u8); token is for -unregisterToken:. */
+ * returned URL (http://127.0.0.1:<port>/h/<token>/master.m3u8); token is for -unregisterToken:. */
 - (NSURL *)URLForHLSBase:(NSString *)baseURL token:(NSString **)token;
 
 - (void)unregisterToken:(NSString *)token;

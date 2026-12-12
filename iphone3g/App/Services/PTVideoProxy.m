@@ -81,7 +81,7 @@ static void PTVideoProxyLog(const char *line)
     if (token != NULL) {
         *token = [NSString stringWithUTF8String:tok];
     }
-    return [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%u/h/%s/index.m3u8", (unsigned)port, tok]];
+    return [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%u/h/%s/master.m3u8", (unsigned)port, tok]];
 }
 
 - (void)unregisterToken:(NSString *)token

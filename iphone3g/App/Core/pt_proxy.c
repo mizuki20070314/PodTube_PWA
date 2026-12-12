@@ -121,8 +121,8 @@ static int path_hls(const char *path, char token[PT_PROXY_TOKEN_LEN], char name[
             return 0;
         }
     }
-    if (strcmp(path + 36, "index.m3u8") == 0) {
-        strcpy(name, "index.m3u8");
+    if (strcmp(path + 36, "index.m3u8") == 0 || strcmp(path + 36, "master.m3u8") == 0) {
+        strcpy(name, path + 36);
     } else {
         if (n - 36 > 9 || memcmp(path + n - 3, ".ts", 3) != 0 || n - 36 - 3 == 0) {
             return 0;
@@ -482,7 +482,8 @@ static void serve(pt_socket s)
             return;
         }
         strcat(url, name);
-        r.ctype = (strcmp(name, "index.m3u8") == 0) ? "application/vnd.apple.mpegurl" : "video/mp2t";
+        r.ctype = (strcmp(name, "index.m3u8") == 0 || strcmp(name, "master.m3u8") == 0)
+                      ? "application/vnd.apple.mpegurl" : "video/mp2t";
     } else if (!path_token(path, token) || !registry_find(token, url, sizeof url, &length) || length < 0) {
         send_status(s, 404);
         count_answer(404);

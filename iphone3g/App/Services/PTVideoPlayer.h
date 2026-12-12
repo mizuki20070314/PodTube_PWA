@@ -16,7 +16,7 @@
 @optional
 /* The playback or the load state changed (also the duration and natural size becoming known). */
 - (void)videoPlayerStateChanged:(PTVideoPlayer *)player;
-/* Playback ended. failed is YES when the movie stopped with an error. */
+/* Playback stopped. failed is NO only at the end of the movie; YES for an error or any other stop. */
 - (void)videoPlayerFinished:(PTVideoPlayer *)player failed:(BOOL)failed;
 @end
 
