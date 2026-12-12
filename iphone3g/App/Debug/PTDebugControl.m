@@ -76,6 +76,22 @@
     timer = [[NSTimer scheduledTimerWithTimeInterval:PT_CTL_TICK target:self selector:@selector(tick:)
                                             userInfo:nil repeats:YES] retain];
     NSLog(@"PTCTL started %@", cmdDir);
+    /* background test: a thread that writes the time to a file every 5 s, whatever the run loop does (a file that stops
+     * changing in the background means the process is suspended) */
+    [NSThread detachNewThreadSelector:@selector(heartbeatThread) toTarget:self withObject:nil];
+}
+
+- (void)heartbeatThread
+{
+    NSAutoreleasePool *pool;
+
+    for (;;) {
+        pool = [[NSAutoreleasePool alloc] init];
+        NSString *line = [NSString stringWithFormat:@"%.0f\n", [[NSDate date] timeIntervalSince1970]];
+        [line writeToFile:@"/var/mobile/Library/com.podtube.iphone3g/heartbeat.txt" atomically:NO];
+        [pool release];
+        [NSThread sleepForTimeInterval:5.0];
+    }
 }
 
 /* Reads and runs the command files that are complete. A file is complete when it ends with a newline: the
