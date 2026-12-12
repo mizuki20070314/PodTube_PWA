@@ -125,6 +125,9 @@ static PTRootController *PTRootInstance = nil;
 - (void)viewDidAppear:(BOOL)animated
 {
     [super viewDidAppear:animated];
+    /* iOS 4 has no viewDidLayoutSubviews: the chrome is placed here, when the view has its final frame (below the
+     * status bar), and after every change that moves it */
+    [self layoutChromeFor:[self topController] animated:NO];
     [self becomeFirstResponder];
     if (!appeared) {
         appeared = YES;
