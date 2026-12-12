@@ -51,7 +51,7 @@ back arrow and keeps the tab bar. The watch page is full screen: no top bar, no 
 The page follows the original's watch page (screenshots in the original's docs/screens.jpg), top to bottom:
 
 1. **The video** (320×180, on top; `PTPlayer` places the movie's view there while the video plays, else the
-   artwork). Over it: a chevron-down at the top left (leaves the page), a 音声のみ badge at the top right when the
+   artwork). Over it: a chevron-down at the top left (leaves the page; it fades with the transport: hidden about 3 s into playback, shown on a tap on the picture and while paused, buffering or ended), a 音声のみ badge at the top right when the
    video is wanted but not playing (tap: try the video again), the play/pause and the ±10 s buttons in the middle,
    and a dark band at the foot with the time (1:05 / 3:33) and the red seek bar (`PTSeekBar`, drawn; it seeks on
    release). 全画面 (fullscreen) at the band's right while the picture shows.
@@ -105,6 +105,9 @@ Sign-in is the device-code flow that the server runs (`auth/device`, `auth/poll`
 - Tokens: `Application Support/com.podtube.iphone3g/account.plist`, mode 0600. There is no keychain on the fake-signed build. The tokens are never logged. Sign-out deletes the file and revokes the refresh token at Google (best effort).
 - While signed in, the account is used for: the home recommendations (the token goes with the home request), the likes (the watch page's like and dislike pills), the subscriptions (the subscribe pills on the watch and channel pages), Watch later, and the account's channels (merged into 登録チャンネル at sign-in). A refused write puts the local state back and shows a toast (`account.actionFailed`).
 - History: a play sends `acct/track/start` and, when it stops or ends, `acct/track/end` (only for at least 5 s watched). A guest sends nothing. The app's own history list stays local: the server has no route that reads watch history.
+- The first load of Home and Shorts waits for the account: the saved sign-in is restored at launch (before the first screen), its token is refreshed first if it has to be, and then the feed is asked for with the token. A failed refresh, or no answer within 6 s, gives the guest feed. The log says `PTHOME first load as account|guest (reason)` (reasons: token, refreshed, guest, demo, refresh failed, timeout). `state` shows the mode as `homeMode`.
+- The feeds follow the account: Home and Shorts load again when the mode the account gives changes (a sign-in, a sign-out, the demo, a token that comes back after a fallback); 登録チャンネル loads again on any account change; マイページ's account block and profile card follow it while the page is on screen.
+- A sign-out in the demo only leaves the demo; the saved sign-in is kept.
 - The demo (debug only, see the command table) is for screenshots: no account requests are made.
 
 ## Memory and performance
@@ -146,6 +149,7 @@ one argument). Results go to the log as `PTCTL …` (`syslog --grep PTCTL`) and 
 | `open search TEXT` | push the search screen on the selected tab and search (or open the link) |
 | `open settings` | push the settings on the selected tab |
 | `open signin` | push the sign-in screen: it asks the server for a code and polls until the account approves, refuses, or the code expires (leaving the screen stops the polling). Nothing is signed in unless the account approves it |
+| `signinsim` | on the sign-in screen on top: the success path of an approval, with demo data (PTAccount simulateSignIn: the demo overlay, then the demo answers a moment later). No token is saved and no request is made, so a saved sign-in is untouched. The screen pops itself, as after a real approval |
 | `open list history\|later\|channels` | push a library list (the menu of マイページ) |
 | `back` | pop the selected tab once |
 | `scroll DY` | scroll the top-most visible scroll view by DY points |
@@ -157,7 +161,7 @@ one argument). Results go to the log as `PTCTL …` (`syslog --grep PTCTL`) and 
 | `play` / `pause` / `seek SEC` | the player (video or audio, through `PTPlayer`) |
 | `videomode on` / `videomode off` | the Settings switch 映像を再生する (off takes the picture away at once) |
 | `fullscreen on` / `fullscreen off` | the movie full screen or back (only while a video plays) |
-| `state` | write `shots/state.json`: tab, view-controller stack, audio state, time, duration, buffered, error, the current entry, rows, offset, resident memory, and `controlsVisible` (the watch page's transport, when a watch page is on screen) |
+| `state` | write `shots/state.json`: tab, view-controller stack, audio state, time, duration, buffered, error, the current entry, rows, offset, resident memory, `account` {signedIn, demo}, `homeMode` (`account`, `guest`, or `none`: the mode of the last home request), and, when a watch page is on screen, `controlsVisible` (the transport) and `chevronVisible` (the chevron, which goes with the transport) |
 
 `tools/ctl.py` (stdlib only) sends commands from the PC over AFC2 (it needs the jailbreak, like
 `dev.py deploy`):

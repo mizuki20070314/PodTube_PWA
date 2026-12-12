@@ -615,3 +615,76 @@ Not verified on the device (needs a real sign-in by the user, not attempted):
 
 CI: 3859f86, f20317e, and fe7655d: `RESULT: PASS (0 of 29 gates failed)`. The run for 5448fb1 was cancelled by the
   docs push after it (runs on the branch cancel each other); its code is the one in fe7655d.
+
+## Round of 2026-12-13: the crash after a sign-in, the first Home load, the chevron
+
+### The crash after a sign-in (SIGBUS, crash-233914.plist, 23:39:14)
+
+The report: EXC_BAD_ACCESS (SIGBUS), KERN_PROTECTION_FAILURE at 0x11, thread 0, 1-3 s after the approval. The binary UUID
+in the report (8f88ec1c404832988bb23e2596f4445c) is the one in the fe7655d IPA, so the symbols are from that build.
+
+Symbolication (tools: `iphone3g/tools/macho_sym.py` for the app binary, `iphone3g/tools/cache_sym.py` for the system
+frameworks; both are stdlib only; `python -I tools\macho_sym.py IMAGE --uuid` checks the UUID first):
+- The app's main thread has only `_main+68` and `start+32` below UIKit. The app code that scheduled the work is not on the
+  stack: the frames come from the run loop.
+- The system frameworks are not files on iOS 4.2.1: they are in `/System/Library/Caches/com.apple.dyld/
+  dyld_shared_cache_armv6`. It was pulled read-only (`dev.py pull --afc2`), and the UIKit and QuartzCore UUIDs match the
+  report (14ec6c92..., 77cd91ff...).
+- The stack, innermost first: objc_msgSend, called from `-[UINavigationController navigationTransitionView:
+  didEndTransition:fromView:toView:]+192`; `-[UINavigationTransitionView _notifyDelegateTransitionDidStopWithContext:]`;
+  `_cleanupTransition`; `_navigationTransitionDidStop`; `-[UIViewAnimationState sendDelegateAnimationDidStop:finished:]`;
+  `-[UIViewAnimationState animationDidStop:finished:]`; QuartzCore `run_animation_callbacks`; the CFRunLoop; `-[UIApplication
+  _run]`; `_UIApplicationMain`; main.
+- The selector in r1 is `view` (the string at UIKit's methname). The receiver (r0 = 0x002d4980) is a freed controller: the
+  navigation transition asks the popped controller for its view when the animation stops.
+
+Cause: PTRouter's `pushController:from:` takes ownership of its argument (it releases it after the push). The Settings row
+and the マイページ button passed `[[[PTSignInController alloc] init] autorelease]`, so the stack's reference was the
+autorelease pool's. The controller was freed at the end of that run loop pass while the stack still held it. The approval
+popped it 1-3 s later, when the animation's completion ran (the main thread was busy with the post-approval sync). The
+debug `open signin` used the correct ownership, so the tests never hit it.
+
+Fix (e2119a9): one entry point `PTSignInController pushFrom:` (alloc, no autorelease) for all three entries; the approval
+pops on the next run loop pass, and only if the screen is still on top; `cancelPreviousPerformRequests` in dealloc. Audit
+of the same path: マイページ's header is rebuilt on the next pass (it was rebuilt inside the sign-out tap, which freed the
+button in its own action); the Settings sign-out reloads its rows on the next pass; a demo sign-out only leaves the demo
+(it used to clear the saved sign-in). The demo, the timers and the other pushes were checked and are fine.
+
+Verification on the device (without a real login; the real account stayed signed in, nothing was signed out or written):
+- `ctl open signin`, `back`, `open signin`, `signinsim`, and `open settings` + `open signin` + `signinsim`, repeated 10
+  times (a loop of ctl calls, with the stack read by `state` after each step): 30 sign-in screens pushed and popped, 20
+  simulated approvals (demo data); the stack came back each time. `dev.py crashes` lists no report after 233914.
+- The crash itself was not reproduced on the old build: reaching the guest entry points needs a sign-out, which was not
+  allowed on the real account. The cause rests on the symbolicated frames and the ownership code.
+
+### The first Home load (the guest feed after a launch)
+
+Cause: the account was restored after the window was shown (`start` came after `makeKeyAndVisible`), and the first home
+request read `currentToken`, which is nil while the saved access token is expired. The home feed did not reload when the
+account changed.
+
+Fix (ce1374b, bedafc8): `start` runs before the first screen. `PTAccount readyWithTimeout:` gives the token (refreshed
+first if needed) or the reason; Home and Shorts wait for it (6 s at most; a failed refresh or the timeout gives the guest
+feed); `PTHOME first load as account|guest (reason)`; `homeMode` in the state. Home and Shorts load again when the mode
+changes; 登録チャンネル loads again on any account change; a successful token refresh posts the account change, so a feed
+that fell back to guest loads again when the token is back.
+
+Verification (bedafc8): a real cold start (the app was stopped, then `uiopen`): `PTACCOUNT saved sign-in found`, then
+`PTHOME first load as account (token)`; `homeMode` account; the Home screenshot (80-home-after-relaunch.png). `demoaccount on`:
+`PTHOME mode is guest (was account): loading again`, `PTHOME load as guest (demo)`, `PTSUBS account changed`;
+`demoaccount off`: the same back to account. マイページ updated while it was on screen (84-mypage-demo-live.png). Shorts:
+`PTSHORTS load as account (token)`. Not exercised: the refresh path (the saved access token was still valid at the
+relaunch), and the timeout and failed-refresh fallbacks (code only).
+
+### The chevron
+
+The chevron (leave to the mini player) is in the transport's fade: `setControlsShown:` sets its alpha and touch with the
+transport, and the debug state has `chevronVisible`. Verified (bedafc8): playing 12 s, chevron false (70-watch-playing-
+chevron-hidden.png); `tappicture`, chevron true (71); paused by `tapplay`, chevron true (72); playing again, chevron false
+after 5 s (73).
+
+### Builds
+
+- e2119a9 (the crash fix, signinsim): CI 29/29.
+- ce1374b (the chevron, the Home wait): CI failed (PTSubscriptionsController used the account notification without
+  importing PTAccount.h); fixed in bedafc8. bedafc8: CI 29/29, the device build for the checks above.
