@@ -1234,6 +1234,8 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
         return;
     }
     state = newState;
+    NSLog(@"PTAUDIO state %d (%@)", (int)newState,
+          ([[UIApplication sharedApplication] applicationState] == UIApplicationStateActive) ? @"active" : @"background");
     [[NSNotificationCenter defaultCenter] postNotificationName:PTAudioPlayerStateChangedNotification object:self];
 }
 
@@ -1325,6 +1327,8 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
 
 - (void)interruption:(UInt32)interruptionState
 {
+    NSLog(@"PTAUDIO interruption %@ (state %d, playing %d)",
+          (interruptionState == kAudioSessionBeginInterruption) ? @"begins" : @"ends", (int)state, (int)wantPlaying);
     if (interruptionState == kAudioSessionBeginInterruption) {
         interruptedWhilePlaying = wantPlaying;
         [self pause];
@@ -1335,6 +1339,19 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
             [self play];
         }
     }
+}
+
+/* The audio session as the movie leaves it: a movie that stops can give the session away (and the queue then goes
+ * silent, which in the background lets iOS suspend the app). The playback category is set again and the session made
+ * active; the result is logged. */
+- (void)reactivateSession
+{
+    UInt32 category = kAudioSessionCategory_MediaPlayback;
+    OSStatus st1 = AudioSessionSetProperty(kAudioSessionProperty_AudioCategory, sizeof category, &category);
+    OSStatus st2 = AudioSessionSetActive(YES);
+
+    NSLog(@"PTAUDIO session reactivated (category %ld, active %ld, %@)", (long)st1, (long)st2,
+          ([[UIApplication sharedApplication] applicationState] == UIApplicationStateActive) ? @"active" : @"background");
 }
 
 - (void)routeLostDevice

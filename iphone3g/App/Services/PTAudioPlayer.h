@@ -45,6 +45,8 @@ extern NSString *const PTAudioPlayerDidFinishNotification;
 /* Mutes the output without stopping it: the queue keeps running (see PTPlayer's shadow of the video). */
 - (void)setMuted:(BOOL)on;
 - (BOOL)muted;
+/* Sets the playback category again and makes the audio session active (after a movie has used it). */
+- (void)reactivateSession;
 
 @property (nonatomic, readonly, assign) PTAudioState state;
 @property (nonatomic, readonly, assign) NSTimeInterval currentTime;

@@ -616,6 +616,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
             drift = -drift;
         }
         [a setMuted:NO];
+        [a reactivateSession];           /* the movie has just stopped: it may have given the audio session away */
         if (!inBackground && drift > 3.0 && t >= PT_RESUME_MIN) {
             [a seekToTime:t];
         }
@@ -834,6 +835,9 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 {
     inBackground = NO;
     NSLog(@"PTVIDEO active again (resume %d, mode %d)", (int)resumeOnForeground, (int)mode);
+    if (mode == PTPlayerModeAudio) {
+        [[PTAudioPlayer shared] reactivateSession];
+    }
     if (resumeOnForeground) {
         resumeOnForeground = NO;
         if (mode == PTPlayerModeAudio && [videoId length] > 0 && [self wantsVideoFor:videoId]) {
