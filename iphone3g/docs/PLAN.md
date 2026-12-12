@@ -471,6 +471,12 @@ NOT fixed: background audio.
     about 4 s after the audio (state 3, Playing, alive at 19:52:00) was left in the background at 19:52:05, and the
     file did not change for the 60 s that followed. So the whole process is suspended: the audio background mode does not
     keep this app alive on the device, even with audio playing, unmuted, in an active MediaPlayback session.
+  - The same happens with nothing else in the app: a build with `silence.flag` in the data folder starts a silent
+    AudioQueue at launch (16-bit stereo PCM, zeros; no network, no movie, no parser). The heartbeat stopped about 4 s
+    after `uiopen http://example.com/` and did not resume in 60 s (dbae144). So the app's audio pipeline is not the
+    cause: the platform (iOS 4.2.1 on this phone, the jailbreak, the `uiopen` launch path, the ad-hoc signed binary) does
+    not keep this app running in the background with audio. Not yet tested: a launch from SpringBoard's icon (not
+    possible from the PC), and a test app with another signing. The flag was removed after the test.
   - The `uiopen` path does not deliver applicationWillResignActive (the log shows "leaving the foreground (background)"
     with no resign line). The Home button path does deliver it, and was not testable from the PC.
 - What was built for it (kept, untested to a working result): a muted shadow of the video's audio (`PTPlayer`, the
