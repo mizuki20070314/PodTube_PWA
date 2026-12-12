@@ -291,6 +291,17 @@ at a time, 503 for a third; 90 s without a request stops a transcode; 300 MB cap
 audio). The itag-18 / WEB_EMBEDDED resolve below is no longer on the default path; its code stays (`PTVideoResolver`,
 `ejs/*`, `pt_yt`).
 
+**Measured (2026-12-12).** Server: a 3:33 video transcodes in about 5 s (CPU 14 s user for 213 s of video in the first
+pipeline; the fetch and the encoder together use about 2 cores while they run); a 45-minute video in about 2 minutes
+(228 s user CPU, 450 segments, playlist 2700 s). The two-transcode limit answers 503 `busy` to a third request
+(production, 3 sessions at once). The encoder is about 133 MB of address space, the fetch about 82 MB. Two transcodes
+were SIGKILLed (exit 137) within 1-7 s in that test, with no kill record reachable from this account; the playlist then
+answers 410 and the phone falls back to audio (the exit code is logged now: `podtube.log`, "bl failed ... exit 137").
+Device (iPhone 3G, iOS 4.2.1): the stream plays in hardware (no profile-77 error), the first frame 4-6 s after the
+start; leaving the page hands the video back to audio at its position; opening it again resumes the video from the
+audio position; no crash reports. The movie's `naturalSize` is 853x480 for this stream (a master playlist with
+RESOLUTION=480x270 did not change it; the encoded picture is 480x270, SAR 1:1, drawn aspect-fit).
+
 What the earlier route built (see the files in `App/Core/pt_yt.*`, `pt_proxy.*`, `pt_thread.*`, `App/Services/PTPlayer`, `PTVideoPlayer`, `PTVideoResolver`, `PTVideoProxy`):
 
 - **Resolve** (`PTVideoResolver`, on PTNet lane `PTNetLaneVideo`), since 2026-12-12 the **WEB_EMBEDDED_PLAYER**
