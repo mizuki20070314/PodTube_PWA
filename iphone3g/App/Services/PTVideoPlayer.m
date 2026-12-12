@@ -6,6 +6,8 @@
 @implementation PTVideoPlayer {
     MPMoviePlayerController *movie;
     id<PTVideoPlayerDelegate> delegate;
+    BOOL everFullscreen;         /* the picture has been fullscreen: a stop after that is a stop in fullscreen */
+    BOOL restartable;            /* the last stop was not an error (see the header) */
 }
 
 @synthesize delegate;
@@ -64,11 +66,14 @@
 
 - (void)movieFinished:(NSNotification *)note
 {
-    NSNumber *reason = [[note userInfo] objectForKey:MPMoviePlayerPlaybackDidFinishReasonUserInfoKey];
-    /* only the end of the movie is an end: an error, or a stop by the user or the system (MPMovieFinishReasonUserExited)
-     * hands the video back to audio at its position instead of starting the next video */
-    BOOL failed = ([reason integerValue] != MPMovieFinishReasonPlaybackEnded);
+    NSInteger why = [[[note userInfo] objectForKey:MPMoviePlayerPlaybackDidFinishReasonUserInfoKey] integerValue];
+    /* only the end of the movie is an end: an error, or a stop by the user or the system, is a failure (the owner then
+     * starts the picture again in place, or hands the video back to audio at its position; never the next video) */
+    BOOL failed = (why != MPMovieFinishReasonPlaybackEnded);
 
+    restartable = (why == MPMovieFinishReasonUserExited) || everFullscreen;
+    NSLog(@"PTVIDEO movie stopped: reason %d, end %d, fullscreen before %d, restartable %d", (int)why, (int)!failed,
+          (int)everFullscreen, (int)restartable);
     if (movie != nil && [delegate respondsToSelector:@selector(videoPlayerFinished:failed:)]) {
         [delegate videoPlayerFinished:self failed:failed];
     }
@@ -131,9 +136,17 @@
     if (movie != nil) {
         /* the fullscreen picture has the system's controls (play, scrub, Done; they hide themselves and come back on a
          * tap). The embedded picture has none: without them the fullscreen has no way back. */
+        if (on) {
+            everFullscreen = YES;
+        }
         movie.controlStyle = on ? MPMovieControlStyleFullscreen : MPMovieControlStyleNone;
         [movie setFullscreen:on animated:YES];
     }
+}
+
+- (BOOL)restartable
+{
+    return restartable;
 }
 
 @end

@@ -528,3 +528,22 @@ What the build does now (commits on iphone3g; CI 29 of 29 for each):
   Found with a synthetic run (ffmpeg 7.1.5 encoder): a restart that started at `at` itself let the picture and the sound
   start at different points, because each stream was shifted on its own. The 2-slot limit (`MAX_RUNNING`) and the watchdog are unchanged; a restart that
   finds both slots busy answers 503. A capped session still answers 410; at most `RUNS_MAX` runs per session.
+
+Device check of this round (build 221a4aa, CI 29 of 29; `dev.py syslog` and `ctl.py`, 21:00 to 21:17):
+- Long play, VWMOAdnXKsw (45 min), 21:03:22 to 21:13: the movie stopped by itself at 342.2 s of 2700 s. The server's
+  transcode of that session was complete and its segments are all 6.000 s, with no encoder warning. The build did not
+  jump: `PTAUTO skip (movie ended at 342.2 of 2700.0 s): resume 1 of 3 at the same position`, then the same video playing
+  from 342.2 s. The shadow build ended at 275.8 s on the same video and did jump. Why the movie stops is not known; the
+  gate and the resume are what is verified.
+- Kill, 2exWEKrUjro (10 min), 21:13:54: the encoder was killed (exit 137) after 5 segments. The next request got
+  `bl: restart d747 at segment 6 (36.036 s, from upstream 31.965 s), run 2`, and that run ended with ENDLIST (99 segments).
+  The phone kept playing the same video (currentTime 73 s at 21:15).
+- Real end, Q9YQR9f45fA (13 s): `PTVIDEO ended ... at 12.9 of 13.0 s`, then `PTAUTO next video`.
+- Controls: paused, the transport shows (paused.png); 7 s after play it is hidden (playing_after_play.png). The close
+  chevron stays visible, as the way to leave the page.
+- Production, before the upstream-start change: session K7B1 was killed by the host twice (exit 137, at 174 s and at
+  1590 s). The server restarted it from segments 29 and 265, and the third run ended with ENDLIST (386 segments).
+- Fullscreen: on, the movie kept playing. Off (build 221a4aa): "movie error", and audio at 36.8 s. Fixed after that: a stop
+  after the picture was fullscreen, or the user's Done (MPMovieFinishReasonUserExited), starts the picture again in place
+  (`PTVIDEO back from fullscreen`). To be checked on the device with the build that carries it.
+- Not run by the orchestrator: the lock screen (see the report).

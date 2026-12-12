@@ -649,6 +649,22 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
         return;
     }
     if (failed) {
+        if ([p restartable]) {
+            /* a stop in fullscreen, or the user's Done: the picture starts again in place (same session, same position) */
+            NSTimeInterval at = [self videoPosition];
+
+            if (at - resumeFrom > PT_RESUME_RESET) {
+                resumes = 0;
+            }
+            if (resumes < PT_MAX_RESUMES && videoPlayInfo != nil) {
+                resumes++;
+                resumeFrom = at;
+                NSLog(@"PTVIDEO back from fullscreen at %.1f s: the picture starts again in place (resume %d of %d)", at,
+                      resumes, PT_MAX_RESUMES);
+                [self startVideoAt:at keepPaused:NO];
+                return;
+            }
+        }
         [self fallbackToAudioAt:(started ? [p currentTime] : pendingSeek)
                          reason:(started ? @"movie error" : @"movie start error")];
         return;
