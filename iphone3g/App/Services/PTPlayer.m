@@ -337,6 +337,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     videoState = PTAudioStateLoading;
     stalledSince = 0;
     videoStartedAt = [NSDate timeIntervalSinceReferenceDate];
+    NSLog(@"PTVIDEO start %@ at %.1f s", vid, t);
     resolveToken = [[PTVideoResolver resolveVideoId:vid done:^(PTVideoStream *s, NSError *e) {
         [self resolvedStream:s error:e forVideo:vid];
     }] retain];
@@ -361,6 +362,9 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     if (mode != PTPlayerModeVideo || ![vid isEqualToString:videoId]) {
         return;                  /* an answer for a video that is no longer wanted */
     }
+    NSLog(@"PTVIDEO resolved %@: error=%@ status=%@ itag18=%d length=%lld", vid, [e localizedDescription],
+          (s != nil) ? s.status : nil, (s != nil && s.streamURL != nil) ? 1 : 0,
+          (s != nil) ? s.contentLength : (long long)0);
     if (e != nil) {
         [self fallbackToAudioAt:pendingSeek reason:[NSString stringWithFormat:@"resolve: %@", [e localizedDescription]]];
         return;
@@ -414,6 +418,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 {
     BOOL wasPaused = (mode == PTPlayerModeVideo && videoState == PTAudioStatePaused);
 
+    NSLog(@"PTVIDEO to audio at %.1f s (%@): %@", t, (mode == PTPlayerModeVideo) ? @"video" : @"audio", why);
     [self teardownMovie];
     [lastFallback release];
     lastFallback = [why copy];
@@ -441,6 +446,8 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     if ([p playbackState] == MPMoviePlaybackStatePlaying) {
         if (!started) {
             started = YES;
+            NSLog(@"PTVIDEO playing %@ (pending seek %.1f s, %.1f s after start)", videoId, pendingSeek,
+                  [NSDate timeIntervalSinceReferenceDate] - videoStartedAt);
             if (pendingSeek > 0) {
                 [p seekToTime:pendingSeek];
                 pendingSeek = 0;
@@ -475,6 +482,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
                          reason:(started ? @"movie error" : @"movie start error")];
         return;
     }
+    NSLog(@"PTVIDEO ended %@", videoId);
     videoState = PTAudioStateFinished;
     [self postState];
     [self postFinished];
