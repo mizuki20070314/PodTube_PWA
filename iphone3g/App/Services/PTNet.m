@@ -400,6 +400,7 @@ static int PTNetOnData(void *ctx, const unsigned char *data, size_t len)
         [workers addObject:[[[PTNetWorker alloc] initWithName:@"PTNet.api"] autorelease]];
         [workers addObject:[[[PTNetWorker alloc] initWithName:@"PTNet.image"] autorelease]];
         [workers addObject:[[[PTNetWorker alloc] initWithName:@"PTNet.media"] autorelease]];
+        [workers addObject:[[[PTNetWorker alloc] initWithName:@"PTNet.video"] autorelease]];
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(memoryWarning:)
                                                      name:UIApplicationDidReceiveMemoryWarningNotification
