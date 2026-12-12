@@ -593,10 +593,11 @@ Built (the server is unchanged; the routes are the ones in srv/podtube/api.py):
 - Debug: `open signin`, `demoaccount on|off`, and `closemini` in the command table; the state JSON has `account`
   {signedIn, demo} (flags only, never a token).
 
-Device check (build 3859f86; the profile-card change went in 5448fb1):
+Device check (builds 3859f86 and fe7655d; fe7655d is 5448fb1, the profile card, plus these docs):
 - Launch: state `account` {signedIn false, demo false}.
 - マイページ as a guest: the sign-in button and its hint (`10-library-guest.png`).
-- `demoaccount on`: マイページ shows デモ ユーザー and @demo with ログアウト (`11-library-demo.png`). Settings shows the
+- `demoaccount on`: マイページ shows デモ ユーザー and @demo with ログアウト (`11-library-demo.png`; on fe7655d the profile card under it shows the same name: `40-library-card-demo.png`).
+  Settings shows the
   アカウント section: ログイン中 and ログアウト (`12-settings-demo.png`). 登録チャンネル shows the three demo channels
   (`13-channels-demo.png`); `demoaccount off` removes them (`14-channels-after-demo-off.png`).
 - `open signin`: the server gave a code (`PTSIGNIN code given (polls every 5 s)`), and the screen shows the code and
@@ -612,4 +613,5 @@ Not verified on the device (needs a real sign-in by the user, not attempted):
 - Track start and end for a signed-in play (a guest's play returns at once).
 - The watch page's like pills while signed in.
 
-CI: 3859f86 and f20317e: `RESULT: PASS (0 of 29 gates failed)`.
+CI: 3859f86, f20317e, and fe7655d: `RESULT: PASS (0 of 29 gates failed)`. The run for 5448fb1 was cancelled by the
+  docs push after it (runs on the branch cancel each other); its code is the one in fe7655d.
