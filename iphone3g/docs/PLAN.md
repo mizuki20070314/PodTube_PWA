@@ -278,11 +278,19 @@ Verification so far:
 
 What is built (see the files in `App/Core/pt_yt.*`, `pt_proxy.*`, `pt_thread.*`, `App/Services/PTPlayer`, `PTVideoPlayer`, `PTVideoResolver`, `PTVideoProxy`):
 
-- **Resolve** (`pt_yt`, on PTNet lane `PTNetLaneVideo`): visitor id (VISIONOS identity, cached 14 days in
-  NSUserDefaults), then the InnerTube `player` call with the **ANDROID_VR** identity (clientVersion
-  `1.65.10`, overridable from the provisioning file as `androidVrVersion`). Its `formats` carry a plain
-  URL for **itag 18** (`video/mp4; codecs="avc1.42001E, mp4a.40.2"`, 640x360, progressive). A LOGIN_REQUIRED
-  answer renews the visitor once. Verified live on the PC: `VWMOAdnXKsw` and `2exWEKrUjro` resolve to itag 18.
+- **Resolve** (`PTVideoResolver`, on PTNet lane `PTNetLaneVideo`), since 2026-12-12 the **WEB_EMBEDDED_PLAYER**
+  client (the embedded web player; yt-dlp's `web_embedded`), in four steps:
+  1. server `GET ejs/player?v=<id>`: the embed page's `INNERTUBE_CONTEXT` (its `thirdParty.embedUrl` set to
+     `https://www.reddit.com/`, as yt-dlp does), `encryptedHostFlags` of the embedded player, the visitor, the
+     player path and `signatureTimestamp` (8-digit form, e.g. 20795001);
+  2. phone: `pt_yt_web_player` posts `/youtubei/v1/player` with that context and the playbackContext, so the
+     URL is bound to the phone's address; itag 18 comes back with `url` (or `signatureCipher`);
+  3. server `POST ejs/solve` (only when the URL has challenges): `n` (and `s`, as `sp=`) answered by the bundled
+     solver, see below;
+  4. phone: `pt_sig_finish` builds the URL, and `pt_yt_stream_ready` waits for the first `bytes=0-1023` to
+     answer 206 (2 s warm-up, then once a second, 12 s at most). Then the proxy serves it.
+  ANDROID_VR is no longer resolved (its itag 18 stops at about 60 s). `VWMOAdnXKsw` and `2exWEKrUjro` are
+  verified live from this PC and by `tests/host` (87 checks, both variants).
 - **Relay** (`pt_proxy`): a listener on 127.0.0.1 (ephemeral port). `GET/HEAD /v/<32 hex>.mp4` fetches the
   registered googlevideo URL over TLS with pt_http, forwards the client's single byte Range, and relays
   the upstream status and Content-Range. Streams in chunks of at most 64 KB. The player closing the
@@ -309,7 +317,35 @@ What is built (see the files in `App/Core/pt_yt.*`, `pt_proxy.*`, `pt_thread.*`,
   `fullscreen on|off`, and `state.json` has a `video` section (mode, movie states, proxy counters, the last
   fallback reason).
 
-**Measured limit (2026-12-12, must be decided before the video is useful):** googlevideo serves the itag 18
+**The solver is on the server** (`srv/podtube/ejs.py`, `ejs/ytsolver.js` = the iOS app's bundle, yt-dlp-ejs 0.9.0,
+with its header; `ejs/run.js` wraps it). node runs with `--jitless`: measured on the Sakura host, the default
+V8 reserves about 650 MB of virtual memory, and node processes that size were killed within a fraction of a
+second, while `--jitless` runs at about 124 MB VSZ and 45 MB RSS. A first solve for a new player (base.js read
+and solved, preprocessed copy kept) takes about 4 s and peaks at about 200 MB; later solves of that player take
+about 0.2 s and 85 MB. Answers are cached per player (`~/.podtube/cache/ejs`, the two newest players kept).
+
+**Resolved (2026-12-12): full-length video.** The ANDROID_VR URL is served by range for about the first minute
+only (below). The WEB_EMBEDDED_PLAYER URL is served in full (206 at the start, the middle and the end of
+240 MB and 14 MB files, with yt-dlp 2026.12.06 and with this code). What it needs, measured:
+- the embed page fetched with `Referer: https://www.reddit.com/` and `Accept-Language: en-us,en;q=0.5` (the
+  `encryptedHostFlags` and the embedded player context are issued for that origin: without the Referer the
+  player answers ERROR, "This video cannot be played");
+- the player build the page names (`en_US` vs `ja_JP` pages name different builds, and their `n` code differs:
+  a solve with the wrong build gets 403 on every URL);
+- the `n` answer from the bundled solver (`ytsolver.js`, ejs 0.9.0): equal to yt-dlp's answer for the same
+  challenge;
+- a **first range no sooner than about 2 s after the player response**: a `bytes=0-65535` asked within about a
+  second of it failed with 403 in about half the cases (0 s: 3 of 6 ok; 1 s: 5 of 6; 2 s and later: every one
+  of 20 ok). The URL works afterwards for all its ranges. Hence `pt_yt_stream_ready`.
+- Not needed (tested, no effect): cookies on the media request or on the player request, IPv6, the
+  `acceptHeader` / `timeZone` fields, the UA suffix, the remote address in the context (the server-fetched
+  context works the same once `remoteHost` is the requester's; the server still reports its own address there).
+- Unexplained: a 403 rate of about 40% on fresh URLs during the tests, against yt-dlp's 0 in about 20 URLs. The
+  2 s warm-up removes the cases seen; the test runs are the evidence, not a rate model. Watch it on the device.
+
+The ANDROID_VR facts that led here (kept for reference): googlevideo served the itag 18 URL by range only for
+about the first minute of the media.
+**Earlier measured limit (2026-12-12):** googlevideo serves the itag 18
 URL by range only for about the first minute of the media. Measured on two videos with curl and the host
 test: sequential 64 KB ranges are answered 206 up to about 5.3 MB of a 240 MB file (`VWMOAdnXKsw`, 2700 s;
 about 60 s) and up to about 1.46 MB of a 13.9 MB file (`2exWEKrUjro`, 587 s; about 62 s), then 403 for every
@@ -319,7 +355,7 @@ parameter do not change it. The ANDROID client (3) returned 400 for the same req
 in the test. So: the proxy works and relays the 403 truthfully; the phone can show the first minute of
 any video through this route, and then the fallback takes over with the audio. Full-length video needs
 another source of the picture (another client identity that serves ranges beyond the window, or a
-different format). Not decided; that is the orchestrator's call.
+different format). Decided 2026-12-12: the WEB_EMBEDDED_PLAYER client (above).
 
 Unverified until the device runs it: that MPMoviePlayerController reads `http://127.0.0.1` through the
 proxy on iOS 4.2.1 (its requests, Range use, and what it does with a 403 mid-play), the background switch,

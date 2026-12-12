@@ -114,6 +114,7 @@ javascript:location.href='https://my-dev.sakura.ne.jp/podtube/?url='+encodeURICo
 | `access_key` | 配備時に乱数 | 変えると、全端末で入れ直しになります |
 | `clients_url` | 原作の `config/clients.json` | クライアントのバージョンの上書き(1 時間キャッシュ)。壊れたときは原作と同じく、ここを書き換えれば直せます |
 | `session_ttl` | 28800 | 中継セッションの寿命(秒) |
+| `node_path` | (空) | 署名・`n` の解決に使う node。空なら `~/.local/bin/node`、次に PATH の node。`ejs/player` と `ejs/solve`(iPhone 3G 版の映像用)で使い、`--jitless` で起動します |
 
 - **更新**: `python build/deploy.py`(ビルド → アップロード → 入れ替え → 公開 URL の確認。`--stage-only` で手元に書き出すだけ)。
 - **止める / 消す**: `~/www/podtube` を消す(または名前を変える)だけです。常駐するものも cron もありません。
