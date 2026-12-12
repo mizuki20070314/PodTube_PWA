@@ -92,6 +92,7 @@ $coreSrcs = @(
     (Join-Path $core 'pt_json.c'),
     (Join-Path $core 'pt_hls.c'),
     (Join-Path $core 'pt_yt.c'),
+    (Join-Path $core 'pt_sig.c'),
     (Join-Path $core 'pt_proxy.c'),
     (Join-Path $core 'pt_trust_anchors.c')
 )
@@ -186,7 +187,12 @@ try {
     # The video path: the proxy against a fake upstream (offline), then the live YouTube checks.
     Write-Host ""
     Write-Host ("running video_test (variant " + $Variant + ")")
-    & $vExe 2>&1 | Tee-Object -FilePath $vLog
+    # The same key file as net_test: the server's ejs/player and ejs/solve are checked with it (the program reads it).
+    $vTestArgs = @()
+    if ($keyFile -and (Test-Path -LiteralPath $keyFile -PathType Leaf)) {
+        $vTestArgs = @('--api-key-file', $keyFile)
+    }
+    & $vExe @vTestArgs 2>&1 | Tee-Object -FilePath $vLog
     $vcode = $LASTEXITCODE
     Write-Host ("exit code: " + $vcode + " (log: " + $vLog + ")")
     $ErrorActionPreference = $prev

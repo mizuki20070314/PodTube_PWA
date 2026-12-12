@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "pt_json.h"
+#include "pt_thread.h"
 
 #define PT_YT_ENDPOINT_BASE "https://www.youtube.com/youtubei/v1/"
 #define PT_YT_ORIGIN "https://www.youtube.com"
@@ -231,6 +232,7 @@ static void free_formats(pt_yt_format *f, size_t n)
     for (i = 0; i < n; i++) {
         free(f[i].mime);
         free(f[i].url);
+        free(f[i].cipher);
         free(f[i].quality);
     }
     free(f);
@@ -529,6 +531,10 @@ static void read_format(const pt_json *f, pt_yt_format *out)
     }
     out->mime = str_of(jget(f, "mimeType"));
     out->url = str_of(jget(f, "url"));
+    out->cipher = str_of(jget(f, "signatureCipher"));
+    if (out->cipher == NULL) {
+        out->cipher = str_of(jget(f, "cipher"));
+    }
     out->quality = str_of(jget(f, "qualityLabel"));
 }
 
@@ -727,6 +733,288 @@ const pt_yt_format *pt_yt_find_itag(const pt_yt_info *info, int itag)
         }
     }
     return NULL;
+}
+
+#define PT_YT_WARMUP_MS 2000
+#define PT_YT_PROBE_MS 1000
+
+int pt_yt_stream_ready(pt_http_client *c, const char *url, int max_ms, int *last_status)
+{
+    int waited = PT_YT_WARMUP_MS;
+    int status = 0;
+
+    if (last_status != NULL) {
+        *last_status = 0;
+    }
+    if (c == NULL || url == NULL || max_ms < PT_YT_WARMUP_MS) {
+        return PT_YT_E_PARAM;
+    }
+    pt_sleep_ms(PT_YT_WARMUP_MS);
+    for (;;) {
+        pt_http_header hdr[1];
+        pt_http_request req;
+        pt_http_response resp;
+        int rc;
+
+        hdr[0].name = "Range";
+        hdr[0].value = "bytes=0-1023";
+        memset(&req, 0, sizeof req);
+        memset(&resp, 0, sizeof resp);
+        req.method = "GET";
+        req.url = url;
+        req.headers = hdr;
+        req.nheaders = 1;
+        req.timeout_ms = PT_YT_DEFAULT_TIMEOUT_MS;
+        req.max_redirects = 0;
+        rc = pt_http_send(c, &req, &resp);
+        status = (rc == PT_HTTP_OK) ? resp.head.status : 0;
+        pt_http_response_free(&resp);
+        if (last_status != NULL) {
+            *last_status = status;
+        }
+        if (status == 206) {
+            return PT_YT_OK;
+        }
+        if (waited + PT_YT_PROBE_MS > max_ms) {
+            return PT_YT_E_HTTP;
+        }
+        pt_sleep_ms(PT_YT_PROBE_MS);
+        waited += PT_YT_PROBE_MS;
+    }
+}
+
+const pt_yt_format *pt_yt_find_itag_any(const pt_yt_info *info, int itag)
+{
+    size_t i;
+
+    if (info == NULL || info->formats == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < info->n_formats; i++) {
+        const pt_yt_format *f = &info->formats[i];
+        if (f->itag == itag && (f->url != NULL || f->cipher != NULL)) {
+            return f;
+        }
+    }
+    return NULL;
+}
+
+int pt_yt_parse_player(const void *data, size_t len, pt_yt_info *info)
+{
+    pt_json_error je;
+    pt_json_doc *doc;
+    int rc;
+
+    if (info == NULL || data == NULL) {
+        return PT_YT_E_PARAM;
+    }
+    doc = pt_json_parse(data, len, &je);
+    if (doc == NULL) {
+        return PT_YT_E_PROTO;
+    }
+    rc = parse_player(pt_json_root(doc), info);
+    pt_json_free(doc);
+    return rc;
+}
+
+/* ------------------------------------------------------------------------- */
+/* WEB_EMBEDDED_PLAYER (the embedded web player)                             */
+/* ------------------------------------------------------------------------- */
+
+#define PT_YT_MAX_CONTEXT (64u * 1024u)
+#define PT_YT_WEB_LANG "en-us,en;q=0.5"
+
+/* A value that is safe to put in a header and in a JSON string as it is: printable ASCII, no quote or backslash. */
+static int plain_text(const char *s, size_t max)
+{
+    size_t i, n;
+
+    if (s == NULL) {
+        return 0;
+    }
+    n = strlen(s);
+    if (n == 0 || n > max) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x20 || c > 0x7e || c == '"' || c == '\\') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* The characters a visitor id or the encrypted host flags use (base64 and URL-safe forms): A-Z a-z 0-9 _ - = % + / . */
+static int id_text(const char *s, size_t max)
+{
+    size_t i, n;
+
+    if (s == NULL) {
+        return 0;
+    }
+    n = strlen(s);
+    if (n == 0 || n > max) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        char c = s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+              || c == '_' || c == '-' || c == '=' || c == '%' || c == '+' || c == '/' || c == '.')) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int web_context_ok(const pt_yt_web_context *wc)
+{
+    pt_json_error je;
+    pt_json_doc *doc;
+    int is_object;
+    size_t n;
+
+    if (wc->context == NULL || wc->context[0] != '{') {
+        return 0;
+    }
+    n = strlen(wc->context);
+    if (n > PT_YT_MAX_CONTEXT) {
+        return 0;
+    }
+    doc = pt_json_parse(wc->context, n, &je);
+    if (doc == NULL) {
+        return 0;
+    }
+    is_object = (pt_json_root(doc) != NULL && pt_json_root(doc)->type == PT_JSON_OBJECT);
+    pt_json_free(doc);
+    if (!is_object) {
+        return 0;
+    }
+    if (!id_text(wc->visitor, 1500) || strlen(wc->visitor) < 10) {
+        return 0;
+    }
+    if (!token_ok(wc->client_version, 1, PT_YT_MAX_VERSION)) {
+        return 0;
+    }
+    if (!plain_text(wc->user_agent, 400)) {
+        return 0;
+    }
+    if (wc->flags != NULL && wc->flags[0] != '\0' && !id_text(wc->flags, 2000)) {
+        return 0;
+    }
+    return wc->signature_timestamp >= 10000 && wc->signature_timestamp < 100000000L;
+}
+
+/* POST of the WEB_EMBEDDED_PLAYER client: its headers, the body the caller built. */
+static int post_web(pt_http_client *c, const pt_yt_web_context *wc, const yt_opts *o,
+                    const char *body, size_t body_len, yt_net *net, pt_http_response *resp)
+{
+    char url[160];
+    pt_http_header hdr[7];
+    size_t nh = 0;
+    pt_http_request req;
+    int rc;
+
+    memset(net, 0, sizeof *net);
+    memset(resp, 0, sizeof *resp);
+    snprintf(url, sizeof url, "%s%s?prettyPrint=false", PT_YT_ENDPOINT_BASE, "player");
+    hdr[nh].name = "Content-Type";
+    hdr[nh++].value = "application/json";
+    hdr[nh].name = "User-Agent";
+    hdr[nh++].value = wc->user_agent;
+    hdr[nh].name = "X-YouTube-Client-Name";
+    hdr[nh++].value = "56";
+    hdr[nh].name = "X-YouTube-Client-Version";
+    hdr[nh++].value = wc->client_version;
+    hdr[nh].name = "Origin";
+    hdr[nh++].value = PT_YT_ORIGIN;
+    hdr[nh].name = "Accept-Language";
+    hdr[nh++].value = PT_YT_WEB_LANG;
+    hdr[nh].name = "X-Goog-Visitor-Id";
+    hdr[nh++].value = wc->visitor;
+
+    memset(&req, 0, sizeof req);
+    req.method = "POST";
+    req.url = url;
+    req.headers = hdr;
+    req.nheaders = nh;
+    req.body = body;
+    req.body_len = body_len;
+    req.timeout_ms = o->timeout_ms;
+    req.max_redirects = 0;
+    req.max_body = PT_YT_MAX_BODY;
+    rc = pt_http_send(c, &req, resp);
+    if (rc != PT_HTTP_OK) {
+        net->http_err = rc;
+        return PT_YT_E_NETWORK;
+    }
+    net->http_status = resp->head.status;
+    return PT_YT_OK;
+}
+
+int pt_yt_web_player(pt_http_client *c, const char *video_id, const pt_yt_web_context *wc,
+                     const pt_yt_options *opt, pt_yt_info *info)
+{
+    yt_opts o;
+    yt_buf b;
+    yt_net net;
+    pt_http_response resp;
+    pt_json_error je;
+    pt_json_doc *doc;
+    char num[24];
+    int rc;
+
+    if (info == NULL) {
+        return PT_YT_E_PARAM;
+    }
+    memset(info, 0, sizeof *info);
+    if (c == NULL || wc == NULL || !valid_video_id(video_id) || !web_context_ok(wc)) {
+        return PT_YT_E_PARAM;
+    }
+    yt_opts_init(opt, &o);
+    info->visitor = yt_strdup(wc->visitor);
+    if (info->visitor == NULL) {
+        return PT_YT_E_NOMEM;
+    }
+    memset(&b, 0, sizeof b);
+    buf_puts(&b, "{\"context\":");
+    buf_put(&b, wc->context, strlen(wc->context));
+    buf_puts(&b, ",\"videoId\":");
+    buf_json_string(&b, video_id);
+    buf_puts(&b, ",\"contentCheckOk\":true,\"racyCheckOk\":true,\"playbackContext\":"
+                 "{\"contentPlaybackContext\":{\"html5Preference\":\"HTML5_PREF_WANTS\",\"signatureTimestamp\":");
+    snprintf(num, sizeof num, "%ld", wc->signature_timestamp);
+    buf_puts(&b, num);
+    if (wc->flags != NULL && wc->flags[0] != '\0') {
+        buf_puts(&b, ",\"encryptedHostFlags\":");
+        buf_json_string(&b, wc->flags);
+    }
+    buf_puts(&b, "}}}");
+    if (b.oom) {
+        buf_free(&b);
+        return PT_YT_E_NOMEM;
+    }
+    rc = post_web(c, wc, &o, b.p, b.len, &net, &resp);
+    buf_free(&b);
+    info->http_status = net.http_status;
+    info->http_err = net.http_err;
+    if (rc != PT_YT_OK) {
+        pt_http_response_free(&resp);
+        return rc;
+    }
+    if (net.http_status != 200) {
+        pt_http_response_free(&resp);
+        return PT_YT_E_HTTP;
+    }
+    doc = pt_json_parse(resp.body, resp.body_len, &je);
+    if (doc == NULL) {
+        pt_http_response_free(&resp);
+        return PT_YT_E_PROTO;
+    }
+    rc = parse_player(pt_json_root(doc), info);
+    pt_json_free(doc);
+    pt_http_response_free(&resp);
+    return rc;
 }
 
 const char *pt_yt_strerror(int err)

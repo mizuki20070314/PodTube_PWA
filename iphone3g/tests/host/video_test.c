@@ -15,7 +15,9 @@
 #include <string.h>
 
 #include "pt_http.h"
+#include "pt_json.h"
 #include "pt_proxy.h"
+#include "pt_sig.h"
 #include "pt_sock.h"
 #include "pt_thread.h"
 #include "pt_yt.h"
@@ -738,11 +740,455 @@ static void test_yt_live(unsigned short proxy_port)
     pt_http_client_free(c);
 }
 
-int main(void)
+/* ------------------------------------------------------------------------- */
+/* signatures and the WEB_EMBEDDED_PLAYER client                             */
+/* ------------------------------------------------------------------------- */
+
+static int streq(const char *a, const char *b)
+{
+    return a != NULL && b != NULL && strcmp(a, b) == 0;
+}
+
+/* Offline: pt_sig (the challenges of a URL and the URL built from their answers). */
+static void test_sig_offline(void)
+{
+    pt_sig_parts p;
+    char *out = NULL;
+    const char *cipher;
+    int rc;
+
+    memset(&p, 0, sizeof p);
+    rc = pt_sig_split(NULL, "https://r1.example.com/videoplayback?expire=1&n=AbC-1&ratebypass=yes", &p);
+    check(rc == PT_SIG_OK && p.s == NULL && p.sp == NULL && streq(p.n, "AbC-1"), "sig/split-plain",
+          "n read from a plain URL (rc %d)", rc);
+    rc = pt_sig_finish(&p, "NEW.n", NULL, &out);
+    check(rc == PT_SIG_OK && streq(out, "https://r1.example.com/videoplayback?expire=1&n=NEW.n&ratebypass=yes"),
+          "sig/finish-plain", "n replaced in place: %s", out != NULL ? out : "-");
+    free(out);
+    out = NULL;
+    pt_sig_parts_free(&p);
+
+    cipher = "s=AB%2CCD%3DE.F&sp=sig&url=https%3A%2F%2Fr2.example.com%2Fvideoplayback%3Fn%3DXyZ%26mime%3Dvideo%252Fmp4";
+    rc = pt_sig_split(cipher, NULL, &p);
+    check(rc == PT_SIG_OK && streq(p.s, "AB,CD=E.F") && streq(p.sp, "sig")
+          && streq(p.url, "https://r2.example.com/videoplayback?n=XyZ&mime=video%2Fmp4") && streq(p.n, "XyZ"),
+          "sig/split-cipher", "s, sp, url and n decoded (rc %d)", rc);
+    rc = pt_sig_finish(&p, "N2", "SIG+OK/=", &out);
+    check(rc == PT_SIG_OK && streq(out, "https://r2.example.com/videoplayback?n=N2&mime=video%2Fmp4&sig=SIG%2BOK%2F%3D"),
+          "sig/finish-cipher", "answers in place, signature encoded: %s", out != NULL ? out : "-");
+    free(out);
+    out = NULL;
+    pt_sig_parts_free(&p);
+
+    cipher = "s=ZZ&url=https%3A%2F%2Fr3.example.com%2Fv%3Fa%3D1";
+    rc = pt_sig_split(cipher, NULL, &p);
+    check(rc == PT_SIG_OK && streq(p.sp, "signature") && p.n == NULL, "sig/split-default-sp",
+          "sp defaults to \"signature\" and there is no n");
+    rc = pt_sig_finish(&p, NULL, "Q", &out);
+    check(rc == PT_SIG_OK && streq(out, "https://r3.example.com/v?a=1&signature=Q"), "sig/finish-no-n",
+          "signature added: %s", out != NULL ? out : "-");
+    free(out);
+    out = NULL;
+    pt_sig_parts_free(&p);
+
+    rc = pt_sig_split(NULL, "https://r4.example.com/v?sn=1&xn=2&a=n%3D3&n=Z", &p);
+    check(rc == PT_SIG_OK && streq(p.n, "Z"), "sig/split-n-boundary",
+          "sn=, xn= and an encoded n= inside a value are not n");
+    pt_sig_parts_free(&p);
+
+    check(pt_sig_split("s=ABC", NULL, &p) == PT_SIG_E_FORMAT, "sig/split-no-url", "a cipher without url is refused");
+    check(pt_sig_split("url=https%3A%2F%2Fx.example%2Fv", NULL, &p) == PT_SIG_E_FORMAT, "sig/split-no-s",
+          "a cipher without s is refused");
+    check(pt_sig_split(NULL, "ftp://x.example/v", &p) == PT_SIG_E_PARAM, "sig/split-not-http", "only http(s) URLs");
+    check(pt_sig_split(NULL, NULL, &p) == PT_SIG_E_PARAM, "sig/split-nothing", "no url and no cipher is refused");
+    rc = pt_sig_split(NULL, "https://r5.example.com/v?n=Q", &p);
+    check(rc == PT_SIG_OK && pt_sig_finish(&p, NULL, NULL, &out) == PT_SIG_E_PARAM, "sig/finish-missing-answer",
+          "an n without its answer is refused");
+    pt_sig_parts_free(&p);
+}
+
+/* Offline: the player response parser (a cipher format and a plain one). */
+static const char fixture_player[] =
+    "{\"playabilityStatus\":{\"status\":\"OK\"},"
+    "\"videoDetails\":{\"title\":\"T\",\"author\":\"A\",\"lengthSeconds\":\"100\",\"isLive\":false},"
+    "\"streamingData\":{\"formats\":[{\"itag\":18,\"mimeType\":\"video/mp4; codecs='avc1.42001E, mp4a.40.2'\","
+    "\"width\":640,\"height\":360,\"contentLength\":\"1234567\","
+    "\"signatureCipher\":\"s=ABC&sp=sig&url=https%3A%2F%2Fx.example%2Fv%3Fn%3DQ\"}],"
+    "\"adaptiveFormats\":[{\"itag\":137,\"url\":\"https://y.example/v?n=R\",\"contentLength\":\"9\"}]}}";
+
+static void test_yt_parse_offline(void)
+{
+    pt_yt_info info;
+    const pt_yt_format *f;
+    int rc;
+
+    memset(&info, 0, sizeof info);
+    rc = pt_yt_parse_player(fixture_player, strlen(fixture_player), &info);
+    check(rc == PT_YT_OK && streq(info.status, "OK") && info.n_formats == 2, "yt/parse-fixture",
+          "status OK, %lu formats (rc %d)", (unsigned long)info.n_formats, rc);
+    check(pt_yt_find_itag(&info, 18) == NULL, "yt/plain-only-finds-url", "itag 18 has only a cipher");
+    f = pt_yt_find_itag_any(&info, 18);
+    check(f != NULL && streq(f->cipher, "s=ABC&sp=sig&url=https%3A%2F%2Fx.example%2Fv%3Fn%3DQ")
+          && f->content_length == 1234567, "yt/find-itag-any", "cipher kept, contentLength read");
+    f = pt_yt_find_itag(&info, 137);
+    check(f != NULL && streq(f->url, "https://y.example/v?n=R") && f->cipher == NULL, "yt/find-itag-plain",
+          "the plain URL is kept");
+    pt_yt_info_free(&info);
+}
+
+/* A growing text buffer for the request bodies of the live checks. */
+typedef struct sbuf {
+    char *p;
+    size_t len;
+    size_t cap;
+} sbuf;
+
+static void sb_add(sbuf *b, const char *s)
+{
+    size_t n = strlen(s);
+
+    if (b->len + n + 1 > b->cap) {
+        size_t cap = (b->cap != 0) ? b->cap : 256;
+        char *np;
+
+        while (cap < b->len + n + 1) {
+            cap *= 2;
+        }
+        np = (char *)realloc(b->p, cap);
+        if (np == NULL) {
+            return;
+        }
+        b->p = np;
+        b->cap = cap;
+    }
+    memcpy(b->p + b->len, s, n);
+    b->len += n;
+    b->p[b->len] = '\0';
+}
+
+/* A JSON string of s (the challenges are plain text; quote and backslash are escaped anyway). */
+static void sb_json(sbuf *b, const char *s)
+{
+    char one[2];
+
+    sb_add(b, "\"");
+    for (; *s != '\0'; s++) {
+        if (*s == '"' || *s == '\\') {
+            sb_add(b, "\\");
+        }
+        one[0] = *s;
+        one[1] = '\0';
+        sb_add(b, one);
+    }
+    sb_add(b, "\"");
+}
+
+/* The member of a JSON object, or NULL when the object is NULL or not an object. */
+static const pt_json *jmember(const pt_json *obj, const char *key)
+{
+    return (obj != NULL && obj->type == PT_JSON_OBJECT) ? pt_json_get(obj, key) : NULL;
+}
+
+/* A copy of a JSON string value, or NULL. */
+static char *json_str(const pt_json *obj, const char *key)
+{
+    const char *s = NULL;
+    size_t n = 0;
+    char *out;
+    const pt_json *v = (obj != NULL && obj->type == PT_JSON_OBJECT) ? pt_json_get(obj, key) : NULL;
+
+    if (v == NULL || !pt_json_get_string(v, &s, &n)) {
+        return NULL;
+    }
+    out = (char *)malloc(n + 1);
+    if (out != NULL) {
+        memcpy(out, s, n);
+        out[n] = '\0';
+    }
+    return out;
+}
+
+/* One request to the server, with the access key in its header. Returns the status (0 with no answer). */
+static int api_request(pt_http_client *c, const char *url, const char *key, const char *body, pt_http_response *resp)
+{
+    pt_http_header hdr[3];
+    size_t nh = 0;
+    pt_http_request req;
+    int rc;
+
+    memset(resp, 0, sizeof *resp);
+    memset(&req, 0, sizeof req);
+    hdr[nh].name = "Accept";
+    hdr[nh++].value = "application/json";
+    if (key != NULL && key[0] != '\0') {
+        hdr[nh].name = "X-PT-Key";
+        hdr[nh++].value = key;
+    }
+    if (body != NULL) {
+        hdr[nh].name = "Content-Type";
+        hdr[nh++].value = "application/json";
+    }
+    req.method = (body != NULL) ? "POST" : "GET";
+    req.url = url;
+    req.headers = hdr;
+    req.nheaders = nh;
+    req.body = body;
+    req.body_len = (body != NULL) ? strlen(body) : 0;
+    req.timeout_ms = 60000;
+    req.max_body = 1024u * 1024u;
+    rc = pt_http_send(c, &req, resp);
+    return (rc == PT_HTTP_OK) ? resp->head.status : 0;
+}
+
+/*
+ * Live: the phone's flow for one video. The server gives the embed context and the player (ejs/player?v=),
+ * this client posts the WEB_EMBEDDED_PLAYER request (its IP is the one the stream URL is bound to), the
+ * server solves the challenges (ejs/solve), and the proxy reads the stream at 0, the middle and the end.
+ */
+static int live_web_video(pt_http_client *c, unsigned short proxy_port, const char *api_base, const char *key,
+                          const char *vid)
+{
+    char url[512];
+    char name[80];
+    char range[80];
+    pt_http_response resp;
+    pt_json_error je;
+    pt_json_doc *doc = NULL;
+    char *player = NULL, *ctx = NULL, *flags = NULL, *visitor = NULL, *ver = NULL, *ua = NULL;
+    long sts = 0;
+    pt_yt_web_context wc;
+    pt_yt_info info;
+    const pt_yt_format *f;
+    pt_sig_parts parts;
+    char *n_ans = NULL, *s_ans = NULL, *final_url = NULL;
+    char tok[PT_PROXY_TOKEN_LEN];
+    int64_t len;
+    int64_t sv;
+    int rc, st, ok = 0;
+    size_t i;
+
+    snprintf(name, sizeof name, "web/%s", vid);
+    snprintf(url, sizeof url, "%sejs/player?v=%s", api_base, vid);
+    st = api_request(c, url, key, NULL, &resp);
+    if (st == 0) {
+        skip(name, "no answer from the server");
+        pt_http_response_free(&resp);
+        return 0;
+    }
+    if (!check(st == 200, name, "ejs/player?v=%s: http %d", vid, st)) {
+        pt_http_response_free(&resp);
+        return 0;
+    }
+    doc = pt_json_parse(resp.body, resp.body_len, &je);
+    if (doc != NULL) {
+        const pt_json *root = pt_json_root(doc);
+        const pt_json *emb = jmember(root, "embed");
+        const pt_json *sv_j = jmember(root, "sts");
+
+        player = json_str(root, "player");
+        if (sv_j != NULL) {
+            pt_json_get_int(sv_j, &sv);
+            sts = (long)sv;
+        }
+        ctx = json_str(emb, "context");
+        flags = json_str(emb, "flags");
+        visitor = json_str(emb, "visitor");
+        ver = json_str(emb, "clientVersion");
+        ua = json_str(emb, "userAgent");
+    }
+    pt_json_free(doc);
+    pt_http_response_free(&resp);
+    if (!check(player != NULL && ctx != NULL && visitor != NULL && ver != NULL && ua != NULL && sts > 0, name,
+               "player, sts %ld and the embed context of the answer", sts)) {
+        goto done;
+    }
+
+    memset(&wc, 0, sizeof wc);
+    wc.context = ctx;
+    wc.visitor = visitor;
+    wc.client_version = ver;
+    wc.user_agent = ua;
+    wc.flags = (flags != NULL) ? flags : "";
+    wc.signature_timestamp = sts;
+    memset(&info, 0, sizeof info);
+    rc = pt_yt_web_player(c, vid, &wc, NULL, &info);
+    if (is_network_error(rc, &info)) {
+        skip(name, "no network to YouTube (%s)", pt_http_strerror(info.http_err));
+        goto info_done;
+    }
+    f = pt_yt_find_itag_any(&info, 18);
+    if (!check(rc == PT_YT_OK && info.status != NULL && strcmp(info.status, "OK") == 0 && f != NULL
+               && f->content_length > 1000000, name, "WEB_EMBEDDED_PLAYER: status %s, itag 18 %s, %lld bytes",
+               info.status ? info.status : "-", f ? "found" : "missing",
+               f ? (long long)f->content_length : 0LL)) {
+        goto info_done;
+    }
+    len = f->content_length;
+
+    memset(&parts, 0, sizeof parts);
+    rc = pt_sig_split(f->cipher, f->url, &parts);
+    if (!check(rc == PT_SIG_OK && parts.url != NULL, name, "challenges of the format: %s (n %s, s %s)",
+               pt_sig_strerror(rc), parts.n ? "yes" : "no", parts.s ? "yes" : "no")) {
+        goto info_done;
+    }
+    if (parts.n != NULL || parts.s != NULL) {
+        sbuf b;
+        size_t cnt;
+
+        memset(&b, 0, sizeof b);
+        sb_add(&b, "{\"player\":");
+        sb_json(&b, player);
+        sb_add(&b, ",\"s\":[");
+        if (parts.s != NULL) {
+            sb_json(&b, parts.s);
+        }
+        sb_add(&b, "],\"n\":[");
+        if (parts.n != NULL) {
+            sb_json(&b, parts.n);
+        }
+        sb_add(&b, "]}");
+        snprintf(url, sizeof url, "%sejs/solve", api_base);
+        st = api_request(c, url, key, b.p != NULL ? b.p : "", &resp);
+        free(b.p);
+        doc = pt_json_parse(resp.body, resp.body_len, &je);
+        cnt = 0;
+        if (st == 200 && doc != NULL) {
+            const pt_json *root = pt_json_root(doc);
+            const pt_json *so = jmember(root, "s");
+            const pt_json *no = jmember(root, "n");
+            if (parts.s != NULL) {
+                s_ans = json_str(so, parts.s);
+                cnt += (s_ans != NULL);
+            }
+            if (parts.n != NULL) {
+                n_ans = json_str(no, parts.n);
+                cnt += (n_ans != NULL);
+            }
+        }
+        pt_json_free(doc);
+        pt_http_response_free(&resp);
+        if (!check((parts.s == NULL || s_ans != NULL) && (parts.n == NULL || n_ans != NULL), name,
+                   "ejs/solve: http %d, %lu answers", st, (unsigned long)cnt)) {
+            goto parts_done;
+        }
+    }
+    rc = pt_sig_finish(&parts, n_ans, s_ans, &final_url);
+    if (!check(rc == PT_SIG_OK && final_url != NULL, name, "final URL built (%s)", pt_sig_strerror(rc))) {
+        goto parts_done;
+    }
+    rc = pt_yt_stream_ready(c, final_url, 12000, &st);
+    if (!check(rc == PT_YT_OK, name, "first range answered 206 within 12 s (last answer %d)", st)) {
+        goto parts_done;
+    }
+    rc = pt_proxy_register(final_url, len, tok);
+    if (!check(rc == PT_PROXY_OK, name, "registered with the proxy (%s)", pt_proxy_strerror(rc))) {
+        goto parts_done;
+    }
+    ok = 1;
+    {
+        unsigned long pos[3];
+        const char *where[3] = { "start", "middle", "end" };
+
+        pos[0] = 0;
+        pos[1] = (unsigned long)(len / 2);
+        pos[2] = (unsigned long)(len - 65536);
+        for (i = 0; i < 3; i++) {
+            pt_http_response r;
+            int code;
+
+            snprintf(range, sizeof range, "bytes=%lu-%lu", pos[i], pos[i] + 65535UL);
+            code = proxy_request(proxy_port, tok, "GET", range, &r);
+            if (!check(code == PT_HTTP_OK && r.head.status == 206 && r.body_len == 65536, name,
+                       "ranged read at %s through the proxy: %d, %lu bytes", where[i],
+                       code == PT_HTTP_OK ? r.head.status : -1, (unsigned long)r.body_len)) {
+                ok = 0;
+            }
+            pt_http_response_free(&r);
+        }
+    }
+    pt_proxy_unregister(tok);
+
+parts_done:
+    pt_sig_parts_free(&parts);
+info_done:
+    pt_yt_info_free(&info);
+done:
+    free(n_ans);
+    free(s_ans);
+    free(final_url);
+    free(player);
+    free(ctx);
+    free(flags);
+    free(visitor);
+    free(ver);
+    free(ua);
+    return ok;
+}
+
+/* Live: the server's solver refuses a request it must not run (checked with the key, no YouTube involved). */
+static void test_ejs_refusals(pt_http_client *c, const char *api_base, const char *key)
+{
+    char url[400];
+    pt_http_response resp;
+    int st;
+
+    snprintf(url, sizeof url, "%sejs/solve", api_base);
+    st = api_request(c, url, key, "{\"player\":\"/etc/passwd\",\"s\":[],\"n\":[\"a\"]}", &resp);
+    check(st == 400, "ejs/solve-refused", "a player path outside the player directory: http %d", st);
+    pt_http_response_free(&resp);
+}
+
+/* Reads the access key from a file: the first line, without the line end. Never printed. */
+static int read_key(const char *path, char *key, size_t cap)
+{
+    FILE *f = fopen(path, "rb");
+    size_t n;
+
+    if (f == NULL) {
+        return 0;
+    }
+    n = fread(key, 1, cap - 1, f);
+    fclose(f);
+    key[n] = '\0';
+    while (n > 0 && (key[n - 1] == '\n' || key[n - 1] == '\r' || key[n - 1] == ' ')) {
+        key[--n] = '\0';
+    }
+    return n > 0;
+}
+
+static void test_web_live(unsigned short proxy_port, const char *api_base, const char *key)
+{
+    pt_http_client *c = pt_http_client_new();
+
+    if (c == NULL) {
+        return;
+    }
+    live_web_video(c, proxy_port, api_base, key, "VWMOAdnXKsw");
+    live_web_video(c, proxy_port, api_base, key, "2exWEKrUjro");
+    test_ejs_refusals(c, api_base, key);
+    pt_http_client_free(c);
+}
+
+int main(int argc, char **argv)
 {
     unsigned short upstream;
     unsigned short proxy_port = 0;
+    const char *api_base = "https://my-dev.sakura.ne.jp/podtube/api.cgi/";
+    const char *key_file = NULL;
+    char key[256];
+    int i;
 
+    key[0] = '\0';
+    for (i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--api-base") == 0 && i + 1 < argc) {
+            api_base = argv[++i];
+        } else if (strcmp(argv[i], "--api-key-file") == 0 && i + 1 < argc) {
+            key_file = argv[++i];
+        }
+    }
+    if (key_file != NULL && !read_key(key_file, key, sizeof key)) {
+        printf("the access key file could not be read: the server checks are skipped\n");
+    }
     if (pt_sock_init() != 0) {
         printf("winsock could not start\n");
         return 1;
@@ -756,9 +1202,16 @@ int main(void)
     pt_proxy_set_log(collect_log);
 
     test_yt_offline();
+    test_sig_offline();
+    test_yt_parse_offline();
     test_proxy_offline(upstream);
     if (pt_proxy_start(&proxy_port) == PT_PROXY_OK) {
         test_yt_live(proxy_port);
+        if (key[0] != '\0') {
+            test_web_live(proxy_port, api_base, key);
+        } else {
+            skip("web/live", "no --api-key-file: the server's solver is not checked");
+        }
     }
 
     printf("\nvideo_test: %d passed, %d failed, %d skipped\n", n_pass, n_fail, n_skip);

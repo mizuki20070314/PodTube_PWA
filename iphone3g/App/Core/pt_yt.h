@@ -39,8 +39,23 @@ typedef struct pt_yt_format {
     int64_t content_length;  /* bytes, 0 if absent */
     char *mime;              /* e.g. video/mp4; codecs="avc1.42001E, mp4a.40.2" (may be NULL) */
     char *url;               /* plain URL; NULL when the format is only offered with a cipher */
+    char *cipher;            /* signatureCipher (or cipher) text: s, sp, url; NULL for a plain URL (pt_sig.h) */
     char *quality;           /* qualityLabel, e.g. "360p" (may be NULL) */
 } pt_yt_format;
+
+/*
+ * What the WEB_EMBEDDED_PLAYER request needs, as the server (api.cgi/ejs/player?v=) gives it: the
+ * embed page's context object, the visitor it names, and the player's values. All strings are
+ * NUL-terminated and kept by the caller during the call.
+ */
+typedef struct pt_yt_web_context {
+    const char *context;          /* the context object (a JSON object, as text): client, thirdParty, ... */
+    const char *visitor;          /* client.visitorData, sent as X-Goog-Visitor-Id */
+    const char *client_version;   /* client.clientVersion, digits and dots */
+    const char *user_agent;       /* client.userAgent, sent as User-Agent */
+    const char *flags;            /* encryptedHostFlags of the embedded player (NULL or "" to omit) */
+    long signature_timestamp;     /* the player's signatureTimestamp (8-digit form, e.g. 20795001) */
+} pt_yt_web_context;
 
 typedef struct pt_yt_info {
     char *visitor;           /* the visitor id that was used: cache it for about 14 days */
@@ -73,6 +88,33 @@ void pt_yt_info_free(pt_yt_info *info);
 
 /* The first format with this itag that has a plain URL, or NULL. */
 const pt_yt_format *pt_yt_find_itag(const pt_yt_info *info, int itag);
+
+/* The first format with this itag that has a URL or a cipher, or NULL (for the WEB_EMBEDDED answers). */
+const pt_yt_format *pt_yt_find_itag_any(const pt_yt_info *info, int itag);
+
+/*
+ * The player response of the WEB_EMBEDDED_PLAYER client (the embedded web player, as yt-dlp's web_embedded
+ * does it): POST /youtubei/v1/player with wc->context, the playbackContext (signatureTimestamp and
+ * encryptedHostFlags) and the headers of that client. The formats come back with url or cipher.
+ * Same result rules as pt_yt_player (info->status, pt_yt_find_itag_any()); no retry: the answer is the
+ * server's to judge. Errors: PT_YT_E_PARAM for a context that is not a JSON object, a bad visitor or
+ * version, or a flags text with characters outside A-Z a-z 0-9 - _ = %.
+ */
+int pt_yt_web_player(pt_http_client *c, const char *video_id, const pt_yt_web_context *wc,
+                     const pt_yt_options *opt, pt_yt_info *info);
+
+/* The player response text (as YouTube sends it) into info, the same as the answer of a player request. */
+int pt_yt_parse_player(const void *data, size_t len, pt_yt_info *info);
+
+/*
+ * Waits until googlevideo answers the first range of a stream URL with 206. Measured on 2026-12-12 with the
+ * web_embedded URLs: a range asked for within about a second of the player response is refused with 403 in about
+ * half the cases; after 2 s none was. So the probe (bytes=0-1023) starts 2 s after the player response and is
+ * repeated every second until max_ms has passed (counted from the start of this call, the 2 s included).
+ * Returns PT_YT_OK when a probe got 206, else PT_YT_E_HTTP with *last_status (the last answer; 0 without one).
+ * Blocks the calling thread (the video lane).
+ */
+int pt_yt_stream_ready(pt_http_client *c, const char *url, int max_ms, int *last_status);
 
 /* Human-readable text for a PT_YT_* code. Never NULL. */
 const char *pt_yt_strerror(int err);

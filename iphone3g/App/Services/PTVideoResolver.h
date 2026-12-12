@@ -1,10 +1,11 @@
 /*
- * PTVideoResolver -- the source of the video picture: the YouTube player response of one video (the
- * ANDROID_VR identity, see App/Core/pt_yt.h), on the YouTube lane (PTNetLaneVideo). Its itag 18 is
- * H.264 Baseline 640x360 with AAC-LC in MP4, the only format the 3G decodes in hardware. MRC, iOS 4.2.
+ * PTVideoResolver -- the source of the video picture: the stream URL of itag 18 of one video (H.264 Baseline
+ * 640x360 with AAC-LC in MP4, the only format the 3G decodes in hardware), on the video lane (PTNetLaneVideo).
+ * The player response is the WEB_EMBEDDED_PLAYER client's (App/Core/pt_yt.h), with the challenges of its URL
+ * answered by the server (api.cgi/ejs/solve, App/Core/pt_sig.h). MRC, iOS 4.2.
  *
- * The visitor id is kept in NSUserDefaults for 14 days, as the original app does. The done block runs
- * on the main thread. A stream without a URL is still a result: check status and streamURL.
+ * The done block runs on the main thread. A stream without a URL is still a result: check status and streamURL.
+ * An error means no picture: PTPlayer plays the audio and logs the error.
  */
 #import <Foundation/Foundation.h>
 

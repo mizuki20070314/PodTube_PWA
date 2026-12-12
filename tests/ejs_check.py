@@ -75,6 +75,18 @@ def ranged(url, rng):
     return r.status, n, r.getheader("Content-Range")
 
 
+def wait_ready(url, max_s=12.0):
+    """The phone's warm-up (App/Core/pt_yt.c, pt_yt_stream_ready): 2 s, then a 1 KB range every second until 206."""
+    time.sleep(2.0)
+    t0 = time.time()
+    last = None
+    while True:
+        last = ranged(url, "bytes=0-1023")[0]
+        if last == 206 or time.time() - t0 > max_s - 2.0:
+            return last
+        time.sleep(1.0)
+
+
 def server_checks(base, key):
     st, js = call(base, "/ejs/player", key=key)
     check("ejs/player: the current player", st == 200 and js and PLAYER_RE.match(js.get("player", "") or "")
@@ -148,7 +160,9 @@ def live(base, key, vid):
     st2, ans2 = call(base, "/ejs/solve", {"player": info["player"], "s": s_list, "n": n_list}, key=key)
     check("%s: the same answers again (cached)" % vid, st2 == 200 and ans2 == ans, "http %s" % st2)
     size = int(f18["contentLength"])
-    ok_all = True
+    ready = wait_ready(final)
+    check("%s: first range within 12 s (the warm-up)" % vid, ready == 206, "last answer %s" % ready)
+    ok_all = ready == 206
     for label, rng in (("start", "bytes=0-65535"), ("middle", "bytes=%d-%d" % (size // 2, size // 2 + 65535)),
                        ("end", "bytes=%d-%d" % (size - 65536, size - 1))):
         s_code, n_bytes, cr = ranged(final, rng)
