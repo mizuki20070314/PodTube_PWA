@@ -287,6 +287,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 
 - (void)watchPageShowing:(NSString *)vid
 {
+    NSLog(@"PTVIDEO page shown %@ (mode %d, video %@)", vid, (int)mode, videoId);
     [pageVideoId release];
     pageVideoId = [vid copy];
     if (mode == PTPlayerModeAudio && [videoId length] > 0 && [videoId isEqualToString:vid]
@@ -297,6 +298,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 
 - (void)watchPageHidden:(NSString *)vid
 {
+    NSLog(@"PTVIDEO page hidden %@ (mode %d, video %@, page %@)", vid, (int)mode, videoId, pageVideoId);
     if ([pageVideoId isEqualToString:vid]) {
         [pageVideoId release];
         pageVideoId = nil;
@@ -740,6 +742,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     [d setObject:[NSNumber numberWithBool:started] forKey:@"started"];
     [d setObject:[NSNumber numberWithInt:(int)videoState] forKey:@"videoState"];
     [d setObject:(movieDebugURL != nil ? movieDebugURL : @"") forKey:@"url"];
+    [d setObject:(pageVideoId != nil ? pageVideoId : @"") forKey:@"page"];
     if (movie != nil) {
         CGSize sz = [movie naturalSize];
 

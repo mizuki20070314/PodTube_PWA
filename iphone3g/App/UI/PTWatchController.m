@@ -181,6 +181,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 - (void)dealloc
 {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    NSLog(@"PTVIDEO watch page released %@ (on screen %d)", videoId, (int)pageOnScreen);
     if (pageOnScreen) {
         /* released without viewDidDisappear (the debug control's non-animated pop did that on the device, 2026-12-12):
          * the video still goes back to audio */
@@ -795,6 +796,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 - (void)viewDidDisappear:(BOOL)animated
 {
     [super viewDidDisappear:animated];
+    NSLog(@"PTVIDEO watch view did disappear %@ (animated %d)", videoId, (int)animated);
     pageOnScreen = NO;
     [[PTPlayer shared] watchPageHidden:videoId];      /* the video goes back to audio when its page is gone */
     if (visibleCounted) {
