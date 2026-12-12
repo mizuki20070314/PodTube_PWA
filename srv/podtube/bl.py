@@ -13,8 +13,9 @@ Rules:
 - The transcode starts with the first playlist request of a session and runs once per session (ffmpeg, under nice).
 - At most MAX_RUNNING transcodes run at a time; a request that would start another one answers 503.
 - A transcode stops when no request for its files arrived for IDLE_STOP seconds, or when its output passes CAP_BYTES.
-  Every bl request first checks all transcodes (sweep). A stopped or failed transcode answers 410 for its playlist and
-  for the segments that were never made, so the phone falls back to audio at that point.
+  Every bl request first checks all transcodes (sweep). A transcode that stopped (idle) or failed (killed) is started
+  again by the next request for its playlist, master or segments, from the first segment that was never made (restart;
+  at most RUNS_MAX runs per session, after that 410). A capped one answers 410 for the segments never made.
 - cache/bl/<sid> is deleted with the session (hls.purge calls purge()).
 - Live streams and videos without an H.264 variant are not transcoded.
 
@@ -43,6 +44,7 @@ from .util import HttpError
 IDLE_STOP = 90                       # seconds without a request for the session's files: the transcode stops
 CAP_BYTES = 300 * 1024 * 1024        # output of one session
 MAX_RUNNING = 2
+RUNS_MAX = 8                         # runs of one session (the first, then a restart each); after that 410
 PLAYLIST_WAIT = 10.0                 # the playlist answers at two segments (or when the transcode has ended)
 SEGMENT_WAIT = 15.0                  # a segment ahead of the encoder is waited for this long
 SEG_SECONDS = 6
@@ -139,8 +141,48 @@ def _pid(sdir):
         return 0
 
 
+def _runs(sdir):
+    """The playlist files of the session's runs, in order: the first run writes index.m3u8, a restart writes runN.m3u8
+    (the file `runs` lists them)."""
+    names = (_read(os.path.join(sdir, "runs")) or "").split()
+    return names or ["index.m3u8"]
+
+
+def _entries(text):
+    """(seconds, name) of each segment of a playlist, in order."""
+    out = []
+    dur = None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("#EXTINF:"):
+            try:
+                dur = float(line[len("#EXTINF:"):].split(",")[0])
+            except ValueError:
+                dur = 0.0
+        elif line and not line.startswith("#") and dur is not None:
+            out.append((dur, line))
+            dur = None
+    return out
+
+
 def _playlist(sdir):
-    return _read(os.path.join(sdir, "index.m3u8")) or ""
+    """The playlist as the phone reads it: the segments of every run, in order (a restarted run continues the numbering
+    and the timeline of the one before it), and #EXT-X-ENDLIST once the last run has finished."""
+    names = _runs(sdir)
+    if len(names) == 1:
+        return _read(os.path.join(sdir, names[0])) or ""
+    target = 1
+    body = []
+    ended = False
+    for n in names:
+        text = _read(os.path.join(sdir, n)) or ""
+        m = re.search(r"#EXT-X-TARGETDURATION:(\d+)", text)
+        if m:
+            target = max(target, int(m.group(1)))
+        body.extend("#EXTINF:%.6f,\n%s\n" % (d, name) for d, name in _entries(text))
+        ended = "#EXT-X-ENDLIST" in text
+    return ("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:%d\n#EXT-X-MEDIA-SEQUENCE:0\n"
+            "#EXT-X-PLAYLIST-TYPE:EVENT\n" % target) + "".join(body) + ("#EXT-X-ENDLIST\n" if ended else "")
 
 
 def _touch(sdir):
@@ -367,14 +409,15 @@ def sources(sess, sid, audio_pref="", hl="ja"):
             "height": hls.variant_height(pick[0])}
 
 
-def fetch_argv(ff, src):
+def fetch_argv(ff, src, start=0.0):
     """The fetch process: the upstream H.264 variant and the audio rendition, copied (not decoded) into one MPEG-TS on
-    stdout. The encoder reads that from its stdin."""
+    stdout. The encoder reads that from its stdin. A restart reads both from `start` seconds (-ss on each input)."""
     ua = src["ua"]
+    ss = ["-ss", "%.3f" % start] if start > 0 else []
     argv = [ff, "-hide_banner", "-nostdin", "-nostats", "-loglevel", "warning", "-y",
-            "-user_agent", ua, "-rw_timeout", RW_TIMEOUT, "-i", src["video"]]
+            "-user_agent", ua, "-rw_timeout", RW_TIMEOUT] + ss + ["-i", src["video"]]
     if src["audio"]:
-        argv += ["-user_agent", ua, "-rw_timeout", RW_TIMEOUT, "-i", src["audio"]]
+        argv += ["-user_agent", ua, "-rw_timeout", RW_TIMEOUT] + ss + ["-i", src["audio"]]
     argv += ["-map", "0:v:0"]
     if src["audio"]:
         argv += ["-map", "1:a:0"]
@@ -382,9 +425,10 @@ def fetch_argv(ff, src):
     return argv
 
 
-def encoder_argv(ff, src):
+def encoder_argv(ff, src, playlist="index.m3u8", first=0, offset=0.0):
     """The encoder's arguments: the MPEG-TS of fetch_argv on stdin, the Baseline HLS on disk. Run in the transcode's
-    directory (relative segment names)."""
+    directory (relative segment names). A restart (first > 0) numbers its segments from `first` and shifts its
+    timestamps by `offset` seconds, so that its segments continue the playlist's numbering and timeline."""
     out_fps = min(src["fps"], MAX_FPS)
     key = max(1, int(round(2 * out_fps)))       # a keyframe every 2 s: each 6 s segment starts with one
     argv = [ff, "-hide_banner", "-nostdin", "-nostats", "-loglevel", "warning", "-y", "-threads", "1",
@@ -403,10 +447,15 @@ def encoder_argv(ff, src):
     argv += ["-b:v", "500k", "-maxrate", "700k", "-bufsize", "1000k"]
     if src["audio"]:
         argv += ["-c:a", "aac", "-profile:a", "aac_low", "-b:a", "96k", "-ac", "2", "-ar", "44100"]
-    argv += ["-max_muxing_queue_size", "1024", "-avoid_negative_ts", "make_zero",
-             "-f", "hls", "-hls_time", str(SEG_SECONDS), "-hls_list_size", "0", "-hls_playlist_type", "event",
-             "-hls_segment_type", "mpegts",
-             "-hls_segment_filename", "%d.ts", "index.m3u8"]
+    avoid = "make_zero" if first == 0 else "make_non_negative"      # a restart keeps the offset it is given
+    argv += ["-max_muxing_queue_size", "1024", "-avoid_negative_ts", avoid]
+    if offset > 0:
+        argv += ["-output_ts_offset", "%.3f" % offset]
+    argv += ["-f", "hls", "-hls_time", str(SEG_SECONDS), "-hls_list_size", "0", "-hls_playlist_type", "event",
+             "-hls_segment_type", "mpegts"]
+    if first > 0:
+        argv += ["-start_number", str(first)]
+    argv += ["-hls_segment_filename", "%d.ts", playlist]
     return argv
 
 
@@ -465,6 +514,39 @@ def start(sid, sess, audio_pref="", hl="ja"):
 # serving
 # ---------------------------------------------------------------------------------------------------------------------
 
+def restart(sid, sess, audio_pref="", hl="ja"):
+    """Starts a stopped or failed transcode again from its first segment that was never made (the segments already made
+    stay in the playlist). The new run reads the upstream from that segment's start time (-ss), numbers its segments on
+    from it (-start_number) and keeps the timeline (-output_ts_offset), so the playlist stays one event timeline. Returns
+    the state; raises Busy (the two slots are taken), Unavailable, HttpError or OSError."""
+    sdir = _dir(sid)
+    ff = ffmpeg_path()
+    fetch = fetch_path()
+    if ff is None or fetch is None:
+        raise Unavailable("no encoder or fetch build on the server")
+    src = sources(sess, sid, audio_pref, hl)              # network: outside the lock
+    with _Lock():
+        st = _reconcile(sdir)
+        if st not in ("stopped", "failed"):
+            return st
+        if _running() >= MAX_RUNNING:
+            raise Busy()
+        entries = _entries(_playlist(sdir))
+        first = len(entries)                              # the first segment that was never made
+        at = sum(d for d, _ in entries)                   # where it starts on the timeline
+        runs = _runs(sdir)
+        name = "run%d.m3u8" % (len(runs) + 1)
+        _write(os.path.join(sdir, "runs"), " ".join(runs + [name]))
+        with open(os.path.join(sdir, "ffmpeg.log"), "ab") as log:
+            log.write(("bl: restart %s at segment %d (%.3f s), run %d\n" % (sid[:4], first, at, len(runs) + 1))
+                      .encode("ascii"))
+            p = _spawn(sdir, fetch_argv(fetch, src, at), encoder_argv(ff, src, name, first, at), log)
+        _write(os.path.join(sdir, "pid"), str(p.pid))
+        _write(os.path.join(sdir, "state"), "running")
+    config.log("bl restart %s at segment %d (%.1f s)" % (sid[:4], first, at))
+    return "running"
+
+
 def _listed(text):
     return set(l.strip() for l in text.splitlines() if l.strip() and not l.startswith("#"))
 
@@ -477,13 +559,46 @@ def _error(out, req, status, code, message):
         out.write(body)
 
 
-def _ensure_started(out, req, sess, sid):
-    """Starts the transcode of the session (once). False after the error answer has been written."""
+def _start_args(req):
+    """(audio preference, language) of a request: the same for the first start and for a restart."""
     hl = req.query.get("hl", "") or ""
     if not re.match(r"^[a-z]{2,3}(-[A-Za-z]{2,4})?$", hl):
         hl = "ja"
+    return req.query.get("audio", "") or "", hl
+
+
+def _revive(out, req, sess, sid, sdir):
+    """A transcode that stopped (idle) or failed (killed) is started again, from its first segment that was never made:
+    the phone then gets the rest of the video, not a 410. Returns the state after that (capped stays capped: the size
+    cap is not raised); None after the error answer has been written."""
+    st = _reconcile(sdir)
+    if st not in ("stopped", "failed"):
+        return st
+    if len(_runs(sdir)) >= RUNS_MAX:
+        _error(out, req, 410, "gone", "transcode %s after %d runs" % (st, RUNS_MAX))
+        return None
+    audio, hl = _start_args(req)
     try:
-        start(sid, sess, req.query.get("audio", "") or "", hl)
+        return restart(sid, sess, audio, hl)
+    except Busy:
+        _error(out, req, 503, "busy", "two transcodes are running; try again later")
+    except Unavailable as e:
+        _error(out, req, 501, "unavailable", e.message)
+    except HttpError as e:
+        if e.status == 404:
+            _error(out, req, 501, "unavailable", "no upstream playlist")
+        else:
+            _error(out, req, 502, "http", "upstream HTTP %d" % e.status)
+    except OSError:
+        _error(out, req, 502, "http", "upstream unreachable")
+    return None
+
+
+def _ensure_started(out, req, sess, sid):
+    """Starts the transcode of the session (once). False after the error answer has been written."""
+    audio, hl = _start_args(req)
+    try:
+        start(sid, sess, audio, hl)
     except Busy:
         _error(out, req, 503, "busy", "two transcodes are running; try again later")
         return False
@@ -504,6 +619,8 @@ def _ensure_started(out, req, sess, sid):
 
 def _playlist_answer(out, req, sess, sid, sdir):
     if not _ensure_started(out, req, sess, sid):
+        return
+    if _revive(out, req, sess, sid, sdir) is None:
         return
     deadline = time.time() + PLAYLIST_WAIT
     while True:
@@ -556,7 +673,9 @@ def _master_answer(out, req, sess, sid, sdir):
     ok = _ensure_started(out, req, sess, sid)
     if not ok:
         return
-    st = _reconcile(sdir)
+    st = _revive(out, req, sess, sid, sdir)
+    if st is None:
+        return
     if st in ("stopped", "capped", "failed"):
         return _error(out, req, 410, "gone", "transcode %s" % st)
     body = MASTER.encode("utf-8")
@@ -566,8 +685,11 @@ def _master_answer(out, req, sess, sid, sdir):
         out.write(body)
 
 
-def _segment_answer(out, req, sid, sdir, name):
+def _segment_answer(out, req, sess, sid, sdir, name):
     path = os.path.join(sdir, name)
+    if name not in _listed(_playlist(sdir)) and _reconcile(sdir) in ("stopped", "failed"):
+        if _revive(out, req, sess, sid, sdir) is None:
+            return
     deadline = time.time() + SEGMENT_WAIT
     while True:
         _touch(sdir)
@@ -624,4 +746,4 @@ def serve(req, out, sess, sid, rest):
         return _error(out, req, 404, "notfound", "no such media")
     if not os.path.isdir(sdir):
         return _error(out, req, 404, "notfound", "no transcode for this session")
-    return _segment_answer(out, req, sid, sdir, m.group(1) + ".ts")
+    return _segment_answer(out, req, sess, sid, sdir, m.group(1) + ".ts")
