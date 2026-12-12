@@ -39,7 +39,12 @@ static PTFeed *PTShortsOnly(PTFeed *feed)
     return out;
 }
 
-@implementation PTShortsController
+#define PT_SHORTS_WANTED 24          /* Shorts the list tries to have before it stops asking for home pages */
+#define PT_SHORTS_PAGES 4            /* home pages asked for in one load (the scroll asks for more afterwards) */
+
+@implementation PTShortsController {
+    NSUInteger pagesAsked;           /* home pages asked for since the list was reloaded */
+}
 
 - (id)init
 {
@@ -61,11 +66,21 @@ static PTFeed *PTShortsOnly(PTFeed *feed)
     }];
 }
 
+- (void)reloadFromStart
+{
+    pagesAsked = 0;
+    [super reloadFromStart];
+}
+
+/* One home page holds only a few Shorts. The next pages are asked for at once, until the list has PT_SHORTS_WANTED
+ * of them, and at most PT_SHORTS_PAGES pages in all (the scroll asks for more after that, as usual). */
 - (void)applyFeed:(PTFeed *)feed append:(BOOL)append
 {
     [super applyFeed:PTShortsOnly(feed) append:append];
-    /* an empty list does not scroll, so nothing would ask for the next page: ask for it here */
-    if ([self.rows count] == 0 && [feed.continuation length] > 0) {
+    if (append) {
+        pagesAsked++;
+    }
+    if ([self.rows count] < PT_SHORTS_WANTED && pagesAsked < PT_SHORTS_PAGES && [feed.continuation length] > 0) {
         [self scrollViewDidScroll:self.table];
     }
 }

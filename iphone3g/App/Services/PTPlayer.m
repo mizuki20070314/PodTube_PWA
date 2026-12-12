@@ -44,6 +44,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 - (void)beginBackgroundTask;
 - (void)endBackgroundTask;
 - (void)leaveForeground:(NSString *)why;
+- (void)shadowFollows:(PTAudioState)s;
 - (void)postState;
 - (void)postTime;
 - (void)postFinished;
@@ -74,6 +75,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     UIBackgroundTaskIdentifier bgTask;
     double lastGoodTime;         /* the last movie time that was a usable position, in seconds */
     NSTimeInterval lastGoodAt;   /* when lastGoodTime was read (wall clock); 0 when it is the start position */
+    double shadowSeek;           /* seconds the shadow (the video's muted audio) seeks to once it plays; 0 = none */
 }
 
 + (PTPlayer *)shared
@@ -243,6 +245,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
         [self startVideoAt:0 keepPaused:NO];
     } else {
         mode = PTPlayerModeAudio;
+        [[PTAudioPlayer shared] setMuted:NO];
         [[PTAudioPlayer shared] playVideoId:vid];
     }
     [self startTimer];
@@ -297,6 +300,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 {
     mode = PTPlayerModeNone;     /* first, so the audio's stop notifications are not re-posted */
     [self teardownMovie];
+    [[PTAudioPlayer shared] setMuted:NO];
     [[PTAudioPlayer shared] stop];
     [videoId release];
     videoId = nil;
@@ -381,12 +385,33 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     BOOL haveKnown = (known != nil && [[known pt_string:@"videoId"] isEqualToString:vid]);
 
     mode = PTPlayerModeVideo;
-    if ([a state] != PTAudioStateIdle) {
-        [a stop];                /* mode is already video: the audio's notifications are ignored */
-    }
     [self teardownMovie];
     started = NO;
     pauseWhenStarted = paused;
+    /* The shadow: the audio of this video, muted, runs while the picture plays. If the audio is already this video's (it
+     * was the audio, or a shadow), it carries on; otherwise a shadow of this video starts here. While the shadow runs
+     * the iOS audio background mode keeps the app alive: the hand-off to audio at resign-active only unmutes it. */
+    if ([a.videoId isEqualToString:vid] && [a state] != PTAudioStateIdle && [a state] != PTAudioStateFailed) {
+        double drift = [a currentTime] - t;
+
+        [a setMuted:YES];
+        if (drift < 0) {
+            drift = -drift;
+        }
+        shadowSeek = (drift > 2.0 && t >= PT_RESUME_MIN) ? t : 0;
+        if (paused) {
+            [a pause];
+        }
+    } else {
+        if ([a state] != PTAudioStateIdle) {
+            [a stop];
+        }
+        [a setMuted:YES];
+        shadowSeek = (t >= PT_RESUME_MIN) ? t : 0;
+        if ([vid length] > 0) {
+            [a playVideoId:vid];
+        }
+    }
     pendingSeek = (t >= PT_RESUME_MIN) ? t : 0;
     lastGoodTime = pendingSeek;
     lastGoodAt = 0;
@@ -554,6 +579,12 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 - (void)fallbackToAudioAt:(NSTimeInterval)t reason:(NSString *)why
 {
     BOOL wasPaused = (mode == PTPlayerModeVideo && videoState == PTAudioStatePaused);
+    PTAudioPlayer *a = [PTAudioPlayer shared];
+    /* the shadow can be taken over when it is running this video at the picture's position: not while it still loads,
+     * and not before its seek to that position has been made */
+    BOOL shadowOn = ([a.videoId isEqualToString:videoId] && shadowSeek == 0
+                     && ([a state] == PTAudioStatePlaying || [a state] == PTAudioStatePaused
+                         || [a state] == PTAudioStateBuffering));
 
     /* a position that is not a number starts the audio from the beginning (the next line handles negative ones) */
     if (!(t == t)) {
@@ -574,9 +605,44 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     if (inBackground) {
         [self beginBackgroundTask];
     }
-    [[PTAudioPlayer shared] playVideoId:videoId];
+    shadowSeek = 0;
+    if (shadowOn) {
+        /* the shadow already plays this video: it is heard at once, with no new load. It is moved to the picture's
+         * position only in the foreground and only when it is far off (a seek reloads the audio) */
+        double drift = [a currentTime] - t;
+
+        pendingSeek = 0;
+        if (drift < 0) {
+            drift = -drift;
+        }
+        [a setMuted:NO];
+        if (!inBackground && drift > 3.0 && t >= PT_RESUME_MIN) {
+            [a seekToTime:t];
+        }
+        if (wasPaused) {
+            [a pause];
+        }
+    } else {
+        [a setMuted:NO];
+        [a playVideoId:videoId];
+    }
     [self postState];
     [self postTime];
+}
+
+/* The shadow follows the movie: paused when the picture pauses, playing again when it plays. */
+- (void)shadowFollows:(PTAudioState)s
+{
+    PTAudioPlayer *a = [PTAudioPlayer shared];
+
+    if (mode != PTPlayerModeVideo || ![a.videoId isEqualToString:videoId]) {
+        return;
+    }
+    if (s == PTAudioStatePaused && [a state] == PTAudioStatePlaying) {
+        [a pause];
+    } else if (s == PTAudioStatePlaying && [a state] == PTAudioStatePaused) {
+        [a play];
+    }
 }
 
 /* The movie's state, mapped to PTAudioState. */
@@ -610,6 +676,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     } else {
         s = started ? PTAudioStateBuffering : PTAudioStateLoading;
     }
+    [self shadowFollows:s];
     /* a movie that reports playing again after its end (it went on, or the end came early) leaves Finished */
     if (s != videoState && (videoState != PTAudioStateFinished || s == PTAudioStatePlaying)) {
         videoState = s;
@@ -628,6 +695,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
         return;
     }
     NSLog(@"PTVIDEO ended %@ at %.1f of %.1f s", videoId, [p currentTime], [p duration]);
+    [[PTAudioPlayer shared] stop];       /* the shadow of the ended video; the next video (autoplay) makes its own */
     videoState = PTAudioStateFinished;
     [self postState];
     [self postFinished];
@@ -685,6 +753,13 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 {
     PTAudioPlayer *a = [PTAudioPlayer shared];
 
+    if (shadowSeek > 0 && mode == PTPlayerModeVideo && [a state] == PTAudioStatePlaying
+        && [a.videoId isEqualToString:videoId]) {
+        double t = shadowSeek;
+
+        shadowSeek = 0;                  /* the shadow starts where the picture is */
+        [a seekToTime:t];
+    }
     if (mode != PTPlayerModeAudio) {
         return;
     }

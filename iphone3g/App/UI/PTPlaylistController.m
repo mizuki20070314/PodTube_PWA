@@ -102,6 +102,10 @@
     [self buildHead];
     self.table.tableHeaderView = head;
     [self refreshHeader];
+    /* the first page is asked for here: a pushed page gets no appearance callback on the 3G, so nothing else asks */
+    if ([self.rows count] == 0 && !self.loadingFirst) {
+        [self reloadFromStart];
+    }
 }
 
 - (void)viewDidUnload

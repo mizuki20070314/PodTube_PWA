@@ -42,6 +42,9 @@ extern NSString *const PTAudioPlayerDidFinishNotification;
 - (void)togglePlayPause;            /* for the remote control events (the UI wires them) */
 - (void)stop;                       /* unloads: state becomes Idle */
 - (void)seekToTime:(NSTimeInterval)seconds;
+/* Mutes the output without stopping it: the queue keeps running (see PTPlayer's shadow of the video). */
+- (void)setMuted:(BOOL)on;
+- (BOOL)muted;
 
 @property (nonatomic, readonly, assign) PTAudioState state;
 @property (nonatomic, readonly, assign) NSTimeInterval currentTime;

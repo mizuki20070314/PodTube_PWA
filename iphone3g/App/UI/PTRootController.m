@@ -331,6 +331,12 @@ static PTRootController *PTRootInstance = nil;
     /* the watch page on screen follows what is shown: a screen pushed over it takes its video to audio, and a pop back
      * to it brings the video back (the page gets no UIKit appearance callbacks on the 3G) */
     [self setWatchOnScreen:(full ? (PTWatchController *)vc : nil)];
+    if (!root) {
+        /* a pushed screen gets its appearance here: UIKit does not forward it to a navigation controller that is not a
+         * contained child (the settings and the comments loaded nothing on the 3G). The view is loaded first, as UIKit does. */
+        (void)vc.view;
+        [vc viewWillAppear:animated];
+    }
     [nav setNavigationBarHidden:(root || full) animated:animated];
     [self layoutChromeFor:vc animated:animated];
 }
@@ -339,6 +345,9 @@ static PTRootController *PTRootInstance = nil;
                     animated:(BOOL)animated
 {
     if (nav == [self selectedNavigation]) {
+        if (vc != [nav.viewControllers objectAtIndex:0]) {
+            [vc viewDidAppear:animated];         /* the pushed screen (see willShow) */
+        }
         [self layoutChromeFor:vc animated:NO];
     }
 }

@@ -16,6 +16,7 @@
 #import "../UI/PTRouter.h"
 #import "../UI/PTSearchController.h"
 #import "../UI/PTSettingsController.h"
+#import "../UI/PTWatchController.h"
 #import "../UI/PTLibraryListController.h"
 #import "../UI/PTFeedController.h"
 
@@ -313,6 +314,12 @@
                 which = PTLibraryChannels;
             }
             [PTRouter pushController:[[PTLibraryListController alloc] initWithList:which] from:from];
+        }
+    } else if ([cmd isEqualToString:@"comments"]) {
+        /* the comments card of the watch page on top */
+        UIViewController *t = [self top];
+        if ([t isKindOfClass:[PTWatchController class]]) {
+            [(PTWatchController *)t openComments];
         }
     } else if ([cmd isEqualToString:@"back"]) {
         if (nav != nil && [nav.viewControllers count] > 1) {

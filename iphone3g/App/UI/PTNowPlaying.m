@@ -11,6 +11,7 @@
 NSString *const PTNowPlayingChangedNotification = @"PTNowPlayingChanged";
 
 static NSString *const PTAutoplayDefaultsKey = @"PTAutoplayNext";
+static NSString *const PTAutoplayDefaultOnKey = @"PTAutoplayDefaultOn";     /* set once the default ON has applied */
 
 @implementation PTNowPlaying {
     NSDictionary *current;
@@ -35,8 +36,15 @@ static NSString *const PTAutoplayDefaultsKey = @"PTAutoplayNext";
 
 + (BOOL)autoplayEnabled
 {
-    id v = [[NSUserDefaults standardUserDefaults] objectForKey:PTAutoplayDefaultsKey];
-    return (v == nil) ? YES : [[NSUserDefaults standardUserDefaults] boolForKey:PTAutoplayDefaultsKey];
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+
+    /* ON by default: a choice saved before this build (when the switch had no default) is reset to ON once */
+    if (![d boolForKey:PTAutoplayDefaultOnKey]) {
+        [d setBool:YES forKey:PTAutoplayDefaultsKey];
+        [d setBool:YES forKey:PTAutoplayDefaultOnKey];
+        [d synchronize];
+    }
+    return [d boolForKey:PTAutoplayDefaultsKey];
 }
 
 + (void)setAutoplayEnabled:(BOOL)on

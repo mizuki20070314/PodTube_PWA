@@ -1388,6 +1388,11 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     }
 }
 
+- (void)openComments
+{
+    [self commentsTapped];
+}
+
 - (void)commentsTapped
 {
     if ([commentsToken length] == 0) {

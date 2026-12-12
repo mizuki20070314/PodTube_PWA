@@ -20,6 +20,9 @@
  * plays only then: on, the video is wanted (and the page's video starts if nothing plays it yet); off, it goes to audio. */
 - (void)setOnScreen:(BOOL)on;
 
+/* The comments card was tapped: the comments screen opens (the debug control uses this too). */
+- (void)openComments;
+
 /* Another video for a page that is already in the stack (PTRouter reuses the page instead of pushing a new one). */
 - (void)reuseForEntry:(NSDictionary *)e;
 
