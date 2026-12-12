@@ -590,6 +590,11 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     if (!(t == t)) {
         t = 0;
     }
+    /* A shadow that is running is heard before the movie is torn down: the movie's stop takes time, and iOS looks at the
+     * app's audio when the app leaves the foreground, so the audio must already be audible at that moment. */
+    if (shadowOn) {
+        [a setMuted:NO];
+    }
     NSLog(@"PTVIDEO to audio at %.1f s (%@; movie %.1f of %.1f s, state %d, background %d, task time %.0f s): %@", t,
           (mode == PTPlayerModeVideo) ? @"video" : @"audio", (movie != nil) ? [movie currentTime] : 0.0,
           (movie != nil) ? [movie duration] : 0.0, (int)videoState, (int)inBackground,
