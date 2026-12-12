@@ -18,6 +18,17 @@ static NSString *PTSessionPrefix(NSString *sid)
     return [sid substringToIndex:(([sid length] < 4) ? [sid length] : 4)];
 }
 
+/* The iPhone 3G has no multitasking (UIDevice multitaskingSupported NO): an app that leaves the foreground is not kept
+ * running, and a hand-off to the audio (a load, then an audio queue) cannot start before that. There a lock or a
+ * background leaves the movie or the audio exactly as it is (2026-12-12, the 21:47 lock: the hand-off was started and
+ * the process went silent). Only a device with multitasking gets the hand-off. */
+static BOOL PTMultitaskingSupported(void)
+{
+    UIDevice *d = [UIDevice currentDevice];
+
+    return [d respondsToSelector:@selector(isMultitaskingSupported)] && [d isMultitaskingSupported];
+}
+
 NSString *const PTPlayerStateChangedNotification = @"PTPlayerStateChanged";
 NSString *const PTPlayerTimeNotification = @"PTPlayerTime";
 NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
@@ -649,6 +660,12 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
         return;
     }
     if (failed) {
+        if (inBackground && !PTMultitaskingSupported()) {
+            /* the system stopped the movie while the app was locked or in the background (no multitasking): it is left as
+             * it is, and the picture starts again in place when the app is active (appDidBecomeActive) */
+            NSLog(@"PTVIDEO lock/resign: the movie stopped; left as it is until the app is active");
+            return;
+        }
         if ([p restartable]) {
             /* a stop in fullscreen, or the user's Done: the picture starts again in place (same session, same position) */
             NSTimeInterval at = [self videoPosition];
@@ -757,7 +774,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     }
     [self postTime];
     (void)[self videoPosition];      /* keeps the last usable position fresh (see videoPosition) */
-    if (inBackground) {
+    if (inBackground && PTMultitaskingSupported()) {
         [self watchMovieWhileInactive];
         if (mode != PTPlayerModeVideo) {
             return;
@@ -870,6 +887,12 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
                                   || videoState == PTAudioStateLoading));
         NSLog(@"PTVIDEO leaving the foreground (%@): mode %d, video state %d, resume on foreground %d", why,
               (int)mode, (int)videoState, (int)resumeOnForeground);
+        if (!PTMultitaskingSupported()) {
+            NSLog(@"PTVIDEO lock/resign: keep playing (no multitasking)");
+        }
+    }
+    if (!PTMultitaskingSupported()) {
+        return;                          /* no multitasking: nothing is handed over (see PTMultitaskingSupported) */
     }
     if (immediate && mode == PTPlayerModeVideo) {
         [self fallbackToAudioAt:[self videoPosition] reason:why];
@@ -906,6 +929,17 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     NSLog(@"PTVIDEO active again (resume %d, mode %d)", (int)resumeOnForeground, (int)mode);
     if (mode == PTPlayerModeAudio) {
         [[PTAudioPlayer shared] reactivateSession];
+    }
+    if (mode == PTPlayerModeVideo && resumeOnForeground && movie != nil
+        && [movie playbackState] != MPMoviePlaybackStatePlaying) {
+        /* the system stopped the movie while the app was locked (no multitasking): the picture starts again at its position,
+         * in the same session. A movie that kept playing is left alone. */
+        NSTimeInterval at = [self videoPosition];
+
+        resumeOnForeground = NO;
+        NSLog(@"PTVIDEO active again: the picture starts again at %.1f s (the movie had stopped)", at);
+        [self startVideoAt:at keepPaused:NO];
+        return;
     }
     if (resumeOnForeground) {
         resumeOnForeground = NO;
