@@ -466,8 +466,11 @@ NOT fixed: background audio.
   - Audio only (no movie, the AudioQueue playing, `UIBackgroundModes = audio` in the device's Info.plist, checked, and
     `UIApplicationExitsOnSuspend` NO): after `uiopen http://example.com/` the process stops logging within about 2 s and
     does not answer the debug control for 45 s or more. The "PTAUDIO alive" line (every 20 s) stops: the process is
-    suspended, not running. So the audio background mode does not keep this app alive on the device, even with audible
-    (not muted) audio.
+    suspended, not running. Decisive (the last build, a531590): a heartbeat thread in the debug control (it writes the
+    time to `com.podtube.iphone3g/heartbeat.txt` every 5 s, from its own thread, so the run loop does not matter) stopped
+    about 4 s after the audio (state 3, Playing, alive at 19:52:00) was left in the background at 19:52:05, and the
+    file did not change for the 60 s that followed. So the whole process is suspended: the audio background mode does not
+    keep this app alive on the device, even with audio playing, unmuted, in an active MediaPlayback session.
   - The `uiopen` path does not deliver applicationWillResignActive (the log shows "leaving the foreground (background)"
     with no resign line). The Home button path does deliver it, and was not testable from the PC.
 - What was built for it (kept, untested to a working result): a muted shadow of the video's audio (`PTPlayer`, the
