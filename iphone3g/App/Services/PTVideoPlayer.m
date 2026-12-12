@@ -129,6 +129,9 @@
 - (void)setFullscreen:(BOOL)on
 {
     if (movie != nil) {
+        /* the fullscreen picture has the system's controls (play, scrub, Done; they hide themselves and come back on a
+         * tap). The embedded picture has none: without them the fullscreen has no way back. */
+        movie.controlStyle = on ? MPMovieControlStyleFullscreen : MPMovieControlStyleNone;
         [movie setFullscreen:on animated:YES];
     }
 }

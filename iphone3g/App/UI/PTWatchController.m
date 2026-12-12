@@ -75,6 +75,13 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 - (void)switchToEntry:(NSDictionary *)e notify:(BOOL)notify;
 - (void)setStatus:(NSString *)text action:(PTStatusAction)action;
 - (void)updateTransport;
+- (void)refreshControlsPlaying:(BOOL)playingNow;
+- (void)controlsTouched;
+- (void)setControlsShown:(BOOL)shown;
+- (void)scheduleHideControls;
+- (void)cancelHideControls;
+- (void)hideTimerFired:(NSTimer *)t;
+- (void)pictureTapped:(UITapGestureRecognizer *)g;
 - (void)placeVideo:(PTPlayer *)a;
 - (BOOL)isMine;
 - (NSDictionary *)channelEntry;
@@ -148,6 +155,9 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     PTToggle *autoToggle;
     UIView *placedVideo;         /* the movie's view while it is on this page (retained) */
     UIView *videoArea;           /* the picture and its transport, pinned at the top of the page (retained by the view) */
+    BOOL controlsShown;          /* the transport is visible (the auto-hide while the video plays; see refreshControlsPlaying:) */
+    BOOL wasPlaying;             /* the last refresh saw the video playing */
+    NSTimer *hideTimer;          /* hides the transport a while after the last touch, while the video plays */
 }
 
 - (id)initWithEntry:(NSDictionary *)e playlistId:(NSString *)pl
@@ -181,6 +191,8 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 
 - (void)dealloc
 {
+    [hideTimer invalidate];
+    [hideTimer release];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     NSLog(@"PTVIDEO watch page released %@ (on screen %d)", videoId, (int)pageOnScreen);
     if (pageOnScreen) {
@@ -226,6 +238,14 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     videoArea = [[UIView alloc] initWithFrame:CGRectMake(0, 0, PT_ART_W, PT_ART_H)];
     videoArea.backgroundColor = [UIColor blackColor];
     videoArea.clipsToBounds = YES;
+    controlsShown = YES;
+    wasPlaying = NO;
+    {
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                              action:@selector(pictureTapped:)];
+        [videoArea addGestureRecognizer:tap];
+        [tap release];
+    }
 
     artwork = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, PT_ART_W, PT_ART_H)];
     artwork.backgroundColor = [PTTheme thumbPlaceholder];
@@ -1224,6 +1244,97 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
         timeLabel.text = [PTTheme clockText:elapsed];
     }
     [self setStatus:status action:action];
+    [self refreshControlsPlaying:(mine && playing)];
+}
+
+/* ---- the transport's auto-hide ----
+ * The rules of the original app's PlayerControls: while the video plays, the transport (play, the 10 s buttons, the time
+ * and the seek bar) hides PT_CONTROLS_HIDE_DELAY seconds after playback starts or after the last touch. A tap on the
+ * picture toggles it. Paused, loading, buffering, failed or ended, it stays visible. */
+#define PT_CONTROLS_HIDE_DELAY 3.0
+
+- (void)refreshControlsPlaying:(BOOL)playingNow
+{
+    if (!playingNow) {
+        [self cancelHideControls];
+        [self setControlsShown:YES];
+    } else if (!wasPlaying) {
+        [self setControlsShown:YES];     /* playback starts: shown, then hidden after the delay */
+        [self scheduleHideControls];
+    }
+    wasPlaying = playingNow;
+}
+
+/* A touch on the transport or the picture: shown, and while the video plays the delay starts again. */
+- (void)controlsTouched
+{
+    [self setControlsShown:YES];
+    if (wasPlaying) {
+        [self scheduleHideControls];
+    }
+}
+
+- (void)setControlsShown:(BOOL)shown
+{
+    CGFloat a = shown ? 1.0f : 0.0f;
+
+    controlsShown = shown;
+    if (playButton == nil) {
+        return;
+    }
+    [UIView beginAnimations:nil context:NULL];
+    [UIView setAnimationDuration:0.25];
+    playButton.alpha = a;
+    backButton.alpha = a;
+    forwardButton.alpha = a;
+    bottomStrip.alpha = a;
+    [UIView commitAnimations];
+    /* hidden, the transport takes no touch: the picture's tap gets it */
+    playButton.userInteractionEnabled = shown;
+    backButton.userInteractionEnabled = shown;
+    forwardButton.userInteractionEnabled = shown;
+    bottomStrip.userInteractionEnabled = shown;
+}
+
+- (void)scheduleHideControls
+{
+    [hideTimer invalidate];
+    [hideTimer release];
+    hideTimer = [[NSTimer scheduledTimerWithTimeInterval:PT_CONTROLS_HIDE_DELAY target:self
+                                                selector:@selector(hideTimerFired:) userInfo:nil repeats:NO] retain];
+}
+
+- (void)cancelHideControls
+{
+    [hideTimer invalidate];
+    [hideTimer release];
+    hideTimer = nil;
+}
+
+- (void)hideTimerFired:(NSTimer *)t
+{
+    [self cancelHideControls];
+    if (wasPlaying) {
+        [self setControlsShown:NO];
+    }
+}
+
+/* A tap on the picture toggles the transport while the video plays. A tap on a button or the seek bar is theirs. */
+- (void)pictureTapped:(UITapGestureRecognizer *)g
+{
+    UIView *v = [videoArea hitTest:[g locationInView:videoArea] withEvent:nil];
+
+    for (; v != nil && v != videoArea; v = v.superview) {
+        if ([v isKindOfClass:[UIControl class]]) {
+            return;
+        }
+    }
+    if (controlsShown && wasPlaying) {
+        [self cancelHideControls];
+        [self setControlsShown:NO];
+    } else {
+        [self controlsTouched];
+    }
 }
 
 /* The movie's view while PTPlayer plays the video of this page: it covers the artwork. The artwork is
@@ -1277,6 +1388,8 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 - (void)playPressed
 {
     PTPlayer *a = [PTPlayer shared];
+
+    [self controlsTouched];
     if ([self isMine] && (a.state == PTAudioStatePlaying || a.state == PTAudioStatePaused
                           || a.state == PTAudioStateBuffering)) {
         [a togglePlayPause];
@@ -1306,27 +1419,32 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 
 - (void)backPressed
 {
+    [self controlsTouched];
     [self seekBy:-10];
 }
 
 - (void)forwardPressed
 {
+    [self controlsTouched];
     [self seekBy:10];
 }
 
 - (void)sliderTouchDown
 {
+    [self controlsTouched];
     sliderDragging = YES;
 }
 
 - (void)sliderChanged
 {
+    [self controlsTouched];
     timeLabel.text = [NSString stringWithFormat:@"%@ / %@", [PTTheme clockText:seekBar.value],
                       [PTTheme clockText:seekBar.maximumValue]];
 }
 
 - (void)sliderTouchUp
 {
+    [self controlsTouched];
     sliderDragging = NO;
     if ([self isMine]) {
         [[PTPlayer shared] seekToTime:seekBar.value];
