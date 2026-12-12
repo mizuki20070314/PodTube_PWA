@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 r"""dev.py - USB tool for the PodTube iPhone 3G port (Windows, Python stdlib only).
 
 Talks to the attached iPhone through Apple Mobile Device Service (usbmuxd on
@@ -75,9 +75,9 @@ LEGACY_SSH_OPTS = [
     "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1",
     "Ciphers=+aes128-cbc",
 ]
-SSH_HOMES = ("/var/root", "/var/mobile")  # authorized_keys goes into <home>/.ssh/ (AFC2 paths)
+SSH_HOMES = ("/private/var/root", "/private/var/mobile")  # authorized_keys goes into <home>/.ssh/ (AFC2 paths)
 APPS_DIR = "/Applications"
-DATA_ROOT = "/var/mobile/Library"  # app data lives in <DATA_ROOT>/<bundle-id>/
+DATA_ROOT = "/private/var/mobile/Library"  # app data lives in <DATA_ROOT>/<bundle-id>/
 BUNDLE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 NO_SSHD = ("nothing is listening on device port 22, so OpenSSH is not running on the phone. "
            "Jailbreak the phone, install OpenSSH from Cydia, then run ssh-setup.")

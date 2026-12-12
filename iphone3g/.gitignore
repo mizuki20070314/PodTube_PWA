@@ -2,3 +2,5 @@
 out/
 # Screenshots and state pulled from the device by tools/ctl.py
 shots/
+
+build-dl/
