@@ -250,9 +250,11 @@
     [self reloadHeader];
 }
 
+/* The library posts on every change (a playback saves its position every few seconds): reload only while this
+ * screen is on top; viewWillAppear reloads it otherwise. */
 - (void)libraryChanged:(NSNotification *)note
 {
-    if (self.isViewLoaded) {
+    if (self.isViewLoaded && self.navigationController.topViewController == self) {
         [self reloadHeader];
     }
 }

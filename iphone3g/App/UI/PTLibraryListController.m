@@ -74,9 +74,10 @@
     [self reloadLibrary];
 }
 
+/* Reloads only while this list is on top (see PTLibraryController); viewWillAppear reloads it otherwise. */
 - (void)libraryChanged:(NSNotification *)note
 {
-    if (self.isViewLoaded) {
+    if (self.isViewLoaded && self.navigationController.topViewController == self) {
         [self reloadLibrary];
     }
 }

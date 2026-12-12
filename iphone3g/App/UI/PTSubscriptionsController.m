@@ -112,9 +112,10 @@
     return changed;
 }
 
+/* Reloads only while this tab's screen is on top; viewDidAppear checks the channels again otherwise. */
 - (void)libraryChanged:(NSNotification *)note
 {
-    if (self.isViewLoaded) {
+    if (self.isViewLoaded && self.navigationController.topViewController == self) {
         [self refreshChannels];
     }
 }
