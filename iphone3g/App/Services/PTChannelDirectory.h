@@ -33,4 +33,8 @@ extern NSString *const PTChannelDirectoryChangedNotification;
 /* The number of channels known (the debug state). */
 - (NSUInteger)count;
 
+/* The owner lookups since launch: {sent, ok (an icon came), none (the answer had no icon), error (the request failed)},
+ * and {pending, running} now (the debug state). */
+- (NSDictionary *)lookupCounts;
+
 @end

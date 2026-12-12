@@ -43,7 +43,7 @@ static CGFloat PTCommentHeight(NSString *text)
 @implementation PTListRow
 
 @synthesize kind, identifier, title, subtitle, badge, detail, badgeIsLive, thumbURL, avatarURL, avatarSide;
-@synthesize channelName, channelId, progress, height, entry, thumb, avatar, imageToken, avatarToken;
+@synthesize channelName, channelId, progress, height, entry, thumb, avatar, imageToken, avatarToken, shownOnce;
 
 + (CGFloat)cardHeightForTitle:(NSString *)text
 {

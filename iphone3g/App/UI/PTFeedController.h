@@ -52,7 +52,7 @@
  * as shown, the original's "seen" list. */
 - (void)rowDisplayed:(PTListRow *)row;
 
-/* The video rows and how many of them have an icon: {videos, withAvatar} (the debug state). */
+/* The video rows: {videos} (all), {shown} (their cells were about to show), {withAvatar} (the shown ones with an icon). */
 - (NSDictionary *)avatarCounts;
 
 - (void)scrollToTop;

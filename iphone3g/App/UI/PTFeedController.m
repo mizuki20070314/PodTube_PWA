@@ -701,6 +701,7 @@
         return;
     }
     row = [rows objectAtIndex:ip.row];
+    row.shownOnce = YES;
     if (resolvesChannelAvatars && row.kind == PTRowVideo) {
         [self fillAvatarOfRow:row];
     }
@@ -751,19 +752,23 @@
 
 - (NSDictionary *)avatarCounts
 {
-    NSUInteger videos = 0, withAvatar = 0, i;
+    NSUInteger videos = 0, shown = 0, withAvatar = 0, i;
 
     for (i = 0; i < [rows count]; i++) {
         PTListRow *row = [rows objectAtIndex:i];
 
         if (row.kind == PTRowVideo && !row.tall) {
             videos++;
-            if ([row.avatarURL length] > 0 || row.avatar != nil) {
-                withAvatar++;
+            if (row.shownOnce) {
+                shown++;
+                if ([row.avatarURL length] > 0 || row.avatar != nil) {
+                    withAvatar++;
+                }
             }
         }
     }
     return [NSDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithUnsignedInteger:videos], @"videos",
+            [NSNumber numberWithUnsignedInteger:shown], @"shown",
             [NSNumber numberWithUnsignedInteger:withAvatar], @"withAvatar", nil];
 }
 

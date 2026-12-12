@@ -42,7 +42,7 @@ static NSString *PTCDKey(NSString *name)
 - (void)scheduleSave;
 - (void)saveNow;
 - (void)pump;
-- (void)finished:(NSString *)key channel:(NSDictionary *)ch;
+- (void)finished:(NSString *)key channel:(NSDictionary *)ch error:(BOOL)failedCall;
 @end
 
 @implementation PTChannelDirectory {
@@ -56,6 +56,10 @@ static NSString *PTCDKey(NSString *name)
     BOOL seeded;
     NSUInteger seededChannels;
     BOOL saveScheduled;
+    NSUInteger lookupsSent;         /* the counts of lookupCounts */
+    NSUInteger lookupsOK;
+    NSUInteger lookupsNone;
+    NSUInteger lookupsError;
 }
 
 + (PTChannelDirectory *)shared
@@ -244,20 +248,24 @@ static NSString *PTCDKey(NSString *name)
 
         [pending removeLastObject];
         running++;
+        lookupsSent++;
         [[PTAPI shared] videoOwner:[job objectForKey:@"videoId"] done:^(NSDictionary *r, NSError *e) {
-            [self finished:key channel:(e == nil ? [r pt_dict:@"channel"] : nil)];
+            [self finished:key channel:(e == nil ? [r pt_dict:@"channel"] : nil) error:(e != nil)];
         }];
     }
 }
 
-- (void)finished:(NSString *)key channel:(NSDictionary *)ch
+- (void)finished:(NSString *)key channel:(NSDictionary *)ch error:(BOOL)failedCall
 {
     NSString *avatar = [ch pt_string:@"avatar"];
 
     running--;
     [inflight removeObject:key];
     if ([avatar length] > 0) {
-        NSString *cid = [ch pt_string:@"id"];
+        NSString *cid;
+
+        lookupsOK++;
+        cid = [ch pt_string:@"id"];
         NSString *name = [ch pt_string:@"name"];
         NSDictionary *e = [NSDictionary dictionaryWithObjectsAndKeys:(cid != nil ? cid : @""), @"id",
                            (name != nil ? name : @""), @"name", avatar, @"avatar", nil];
@@ -270,6 +278,11 @@ static NSString *PTCDKey(NSString *name)
         [self scheduleSave];
         [[NSNotificationCenter defaultCenter] postNotificationName:PTChannelDirectoryChangedNotification object:self];
     } else {
+        if (failedCall) {
+            lookupsError++;
+        } else {
+            lookupsNone++;
+        }
         [failed setObject:[NSNumber numberWithDouble:[NSDate timeIntervalSinceReferenceDate]] forKey:key];
     }
     [self pump];
@@ -278,6 +291,17 @@ static NSString *PTCDKey(NSString *name)
 - (NSUInteger)count
 {
     return [order count];
+}
+
+- (NSDictionary *)lookupCounts
+{
+    return [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSNumber numberWithUnsignedInteger:lookupsSent], @"sent",
+            [NSNumber numberWithUnsignedInteger:lookupsOK], @"ok",
+            [NSNumber numberWithUnsignedInteger:lookupsNone], @"none",
+            [NSNumber numberWithUnsignedInteger:lookupsError], @"error",
+            [NSNumber numberWithUnsignedInteger:[pending count]], @"pending",
+            [NSNumber numberWithInteger:running], @"running", nil];
 }
 
 /* ---- the file (written a moment after the last change, not on every one) ---- */

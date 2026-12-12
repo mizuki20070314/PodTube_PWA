@@ -306,6 +306,7 @@
         [d setObject:[NSNumber numberWithUnsignedInteger:[PTLibraryController accountShelfCount]] forKey:@"shelf"];
         [d setObject:[NSNumber numberWithUnsignedInteger:[[PTChannelDirectory shared] count]] forKey:@"channelDirectory"];
         [d setObject:[NSNumber numberWithUnsignedInteger:[PTHomeController displayCount]] forKey:@"homeDisplayed"];
+        [d setObject:[[PTChannelDirectory shared] lookupCounts] forKey:@"channelLookups"];
     }
     {
         /* the account's history recording (historyOff: on = no track call is sent) and the track calls since launch */

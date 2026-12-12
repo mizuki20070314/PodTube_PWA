@@ -62,6 +62,7 @@ typedef enum {
 @property (nonatomic, retain) UIImage *avatar;      /* loaded by the list, rounded, avatarSide points */
 @property (nonatomic, retain) PTNetToken *imageToken;   /* the thumbnail request in flight, if any */
 @property (nonatomic, retain) PTNetToken *avatarToken;  /* the avatar request in flight, if any */
+@property (nonatomic, assign) BOOL shownOnce;            /* its cell was about to show at least once (the debug state counts them) */
 
 + (PTListRow *)rowWithVideo:(PTVideo *)video;
 + (PTListRow *)rowWithChannel:(PTChannelRef *)channel;
