@@ -489,3 +489,39 @@ NOT fixed: background audio.
 Not verified on the device (no debug command reaches them): the ⋮ menu actions, subscribing and 登録チャンネル (subsfeed),
 pull-to-refresh, a 10-minute memory run. Resident memory stayed at 9 to 15 MB through the tests above, and `dev.py crashes`
 listed no new report.
+
+## Round of 2026-12-12 (night): the mid-video switch, the controls, the transcode restart
+
+The background-audio work above is closed: multitasking is off on this phone, and the muted shadow, the background-task
+hand-off and the debug silence/heartbeat code are removed.
+
+The switch to another video, seen on the device (`dev.py syslog`, 20:31:29, build with the shadow):
+- `PTVIDEO ended VWMOAdnXKsw at -2423.9 of nan s` at 275.8 s of playback, then `PTAUTO next video 0Lb5cWPmMAc`.
+- The server's transcode of that session was complete (450 segments, ENDLIST, exit 0 at 20:28:40); the segments are
+  uniform (6.0 s) and the encoder log has no warning for it. So the server was not the cause at that moment.
+- The same second `mediaserverd` finalized the movie's H.264 decoder. The shadow (a muted AudioQueue of the same video)
+  was running with the picture, and `_AcquireHardwareCodec failed ('hwiu')` followed at the next video's start.
+- Cause, as far as the logs show: the shadow shares the 3G's audio decoder with the movie. The movie then reports
+  PlaybackEnded at a position that is not a position. The shadow is removed; nothing else in the app runs in parallel.
+
+What the build does now (commits on iphone3g; CI 29 of 29 for each):
+- No shadow: `startVideoAt` stops the audio; `PTAudioPlayer` has no mute. A movie that stops hands over to the audio at
+  its position (`fallbackToAudioAt`), without a background task.
+- Autoplay only at the real end: the movie's end (or the audio's) counts only when the position is within 2 s of the
+  duration in the play answer (`streamDuration` / `info["duration"]`). Otherwise `PTAUTO skip (...)`: the same video
+  starts again at the last usable position from its own play answer (same session), up to 3 times without progress;
+  then the audio takes over at the position. A movie position that is NaN or negative is replaced by the last usable one
+  (`videoPosition`). No duration in the play answer: no autoplay, the watch page shows its end.
+- Lock: WillResignActive does not hand over at once. On the tick, a movie whose position has not moved for 1 s is handed
+  over to the audio at that position; a moving movie is left alone. DidEnterBackground still hands over at once.
+- Controls (`PTWatchController`): while the video plays, the transport (play, the 10 s buttons, time and seek bar) hides
+  3 s after playback starts or after the last touch; a tap on the picture toggles it. Paused, loading, buffering, failed
+  or ended, it stays visible.
+- Fullscreen: the movie's system controls (`MPMovieControlStyleFullscreen`) are on only while it is fullscreen. Our
+  overlay is not drawn over the system's fullscreen; the system hides those controls itself.
+- Server (`bl.py`): a transcode that stopped (idle) or failed (killed) is started again by the next request for its
+  master, playlist or segment, from the first segment never made. The new run reads the upstream from that segment's
+  start (`-ss` on both inputs), numbers its segments from it (`-start_number`) and shifts its timestamps by the playlist's
+  duration so far (`-output_ts_offset`). Its playlist is `runN.m3u8`; `index.m3u8` and the later runs are one event
+  playlist when served (`_playlist`). The 2-slot limit (`MAX_RUNNING`) and the watchdog are unchanged; a restart that
+  finds both slots busy answers 503. A capped session still answers 410; at most `RUNS_MAX` runs per session.
