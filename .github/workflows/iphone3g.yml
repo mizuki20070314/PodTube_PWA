@@ -6,7 +6,7 @@ name: iphone3g
 
 on:
   push:
-    branches: [iphone3g]
+    branches: [iphone3g, iphone3g-ui]
     paths:
       - 'iphone3g/**'
       - '.github/workflows/iphone3g.yml'
