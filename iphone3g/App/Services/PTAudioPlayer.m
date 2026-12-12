@@ -286,7 +286,6 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
     BOOL ioFailed;                  /* set by a callback; acted on by pump */
     BOOL pumpScheduled;
     unsigned int startRetries;      /* AudioQueueStart attempts that failed in a row (see pump) */
-    BOOL muted;                     /* the output volume is 0: the queue runs (the app stays an audio app) but is silent */
 
     /* decoder and output */
     AudioFileStreamID stream;
@@ -454,25 +453,6 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
     } else {
         [self play];
     }
-}
-
-/* The output volume. Muted, the queue keeps running and filling its buffers, so it is ready to be heard at once: the
- * video's shadow (PTPlayer) plays this way while the picture does. */
-- (void)setMuted:(BOOL)on
-{
-    if (muted == on) {
-        return;
-    }
-    muted = on;
-    if (queue != NULL) {
-        AudioQueueSetParameter(queue, kAudioQueueParam_Volume, on ? 0.0f : 1.0f);
-    }
-    NSLog(@"PTAUDIO %@", on ? @"muted" : @"unmuted");
-}
-
-- (BOOL)muted
-{
-    return muted;
 }
 
 - (void)stop
@@ -804,7 +784,6 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
         ioFailed = YES;
         return;
     }
-    AudioQueueSetParameter(queue, kAudioQueueParam_Volume, muted ? 0.0f : 1.0f);
     for (i = 0; i < PT_AUDIO_BUFFERS; i++) {
         bufferBusy[i] = NO;
         buffers[i] = NULL;

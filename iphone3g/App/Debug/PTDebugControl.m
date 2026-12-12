@@ -7,7 +7,6 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <string.h>
 
-static void PTStartSilence(void);
 #include <mach/mach.h>
 
 #import "../Services/PTAPI.h"
@@ -80,66 +79,6 @@ static void PTStartSilence(void);
     timer = [[NSTimer scheduledTimerWithTimeInterval:PT_CTL_TICK target:self selector:@selector(tick:)
                                             userInfo:nil repeats:YES] retain];
     NSLog(@"PTCTL started %@", cmdDir);
-    /* background test: a thread that writes the time to a file every 5 s, whatever the run loop does (a file that stops
-     * changing in the background means the process is suspended) */
-    [NSThread detachNewThreadSelector:@selector(heartbeatThread) toTarget:self withObject:nil];
-    /* background test: with the file silence.flag in the data folder, a silent AudioQueue plays and nothing else runs */
-    if ([fm fileExistsAtPath:@"/var/mobile/Library/com.podtube.iphone3g/silence.flag"]) {
-        PTStartSilence();
-    }
-}
-
-/* A silent output queue (16-bit stereo PCM, 44.1 kHz; the buffers are zeros), made only for the background test. */
-static AudioQueueRef silenceQueue = NULL;
-static AudioQueueBufferRef silenceBuffers[3];
-
-static void PTSilenceCallback(void *client, AudioQueueRef queue, AudioQueueBufferRef buffer)
-{
-    AudioQueueEnqueueBuffer(queue, buffer, 0, NULL);
-}
-
-static void PTStartSilence(void)
-{
-    AudioStreamBasicDescription fmt;
-    UInt32 category = kAudioSessionCategory_MediaPlayback;
-    OSStatus st;
-    int i;
-
-    AudioSessionInitialize(NULL, NULL, NULL, NULL);
-    AudioSessionSetProperty(kAudioSessionProperty_AudioCategory, sizeof category, &category);
-    AudioSessionSetActive(YES);
-    memset(&fmt, 0, sizeof fmt);
-    fmt.mSampleRate = 44100.0;
-    fmt.mFormatID = kAudioFormatLinearPCM;
-    fmt.mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked;
-    fmt.mBytesPerPacket = 4;
-    fmt.mFramesPerPacket = 1;
-    fmt.mBytesPerFrame = 4;
-    fmt.mChannelsPerFrame = 2;
-    fmt.mBitsPerChannel = 16;
-    st = AudioQueueNewOutput(&fmt, PTSilenceCallback, NULL, CFRunLoopGetMain(), kCFRunLoopCommonModes, 0, &silenceQueue);
-    NSLog(@"PTSILENCE new output %ld", (long)st);
-    for (i = 0; i < 3 && silenceQueue != NULL; i++) {
-        AudioQueueAllocateBuffer(silenceQueue, 16384, &silenceBuffers[i]);
-        silenceBuffers[i]->mAudioDataByteSize = 16384;
-        memset(silenceBuffers[i]->mAudioData, 0, 16384);
-        AudioQueueEnqueueBuffer(silenceQueue, silenceBuffers[i], 0, NULL);
-    }
-    st = (silenceQueue != NULL) ? AudioQueueStart(silenceQueue, NULL) : -1;
-    NSLog(@"PTSILENCE start %ld", (long)st);
-}
-
-- (void)heartbeatThread
-{
-    NSAutoreleasePool *pool;
-
-    for (;;) {
-        pool = [[NSAutoreleasePool alloc] init];
-        NSString *line = [NSString stringWithFormat:@"%.0f\n", [[NSDate date] timeIntervalSince1970]];
-        [line writeToFile:@"/var/mobile/Library/com.podtube.iphone3g/heartbeat.txt" atomically:NO];
-        [pool release];
-        [NSThread sleepForTimeInterval:5.0];
-    }
 }
 
 /* Reads and runs the command files that are complete. A file is complete when it ends with a newline: the
