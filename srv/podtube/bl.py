@@ -474,22 +474,34 @@ def _error(out, req, status, code, message):
         out.write(body)
 
 
-def _playlist_answer(out, req, sess, sid, sdir):
+def _ensure_started(out, req, sess, sid):
+    """Starts the transcode of the session (once). False after the error answer has been written."""
     hl = req.query.get("hl", "") or ""
     if not re.match(r"^[a-z]{2,3}(-[A-Za-z]{2,4})?$", hl):
         hl = "ja"
     try:
         start(sid, sess, req.query.get("audio", "") or "", hl)
     except Busy:
-        return _error(out, req, 503, "busy", "two transcodes are running; try again later")
+        _error(out, req, 503, "busy", "two transcodes are running; try again later")
+        return False
     except Unavailable as e:
-        return _error(out, req, 501, "unavailable", e.message)
+        _error(out, req, 501, "unavailable", e.message)
+        return False
     except HttpError as e:
         if e.status == 404:
-            return _error(out, req, 501, "unavailable", "no upstream playlist")
-        return _error(out, req, 502, "http", "upstream HTTP %d" % e.status)
+            _error(out, req, 501, "unavailable", "no upstream playlist")
+        else:
+            _error(out, req, 502, "http", "upstream HTTP %d" % e.status)
+        return False
     except OSError:
-        return _error(out, req, 502, "http", "upstream unreachable")
+        _error(out, req, 502, "http", "upstream unreachable")
+        return False
+    return True
+
+
+def _playlist_answer(out, req, sess, sid, sdir):
+    if not _ensure_started(out, req, sess, sid):
+        return
     deadline = time.time() + PLAYLIST_WAIT
     while True:
         _touch(sdir)
@@ -528,6 +540,27 @@ def _parse_range(value, size):
     if a > b or a >= size:
         return False
     return a, b
+
+
+MASTER = ("#EXTM3U\n"
+          "#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS=\"avc1.42001e,mp4a.40.2\"\n"
+          "index.m3u8\n") % (800000, OUT_W, OUT_H)
+
+
+def _master_answer(out, req, sess, sid, sdir):
+    """master.m3u8: one variant (index.m3u8) with its RESOLUTION. The movie player takes its picture size from it (a
+    bare media playlist gives it 853x480 on the iPhone 3G). It starts the transcode like the playlist does."""
+    ok = _ensure_started(out, req, sess, sid)
+    if not ok:
+        return
+    st = _reconcile(sdir)
+    if st in ("stopped", "capped", "failed"):
+        return _error(out, req, 410, "gone", "transcode %s" % st)
+    body = MASTER.encode("utf-8")
+    out.write(("Status: 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nCache-Control: no-store\r\n"
+               "Content-Length: %d\r\n\r\n" % len(body)).encode("ascii"))
+    if req.method != "HEAD":
+        out.write(body)
 
 
 def _segment_answer(out, req, sid, sdir, name):
@@ -579,6 +612,8 @@ def serve(req, out, sess, sid, rest):
     """GET|HEAD hls/<sid>/bl/<rest> (rest = index.m3u8 or <n>.ts)."""
     sweep()
     sdir = _dir(sid)
+    if rest == "master.m3u8":
+        return _master_answer(out, req, sess, sid, sdir)
     if rest == "index.m3u8":
         return _playlist_answer(out, req, sess, sid, sdir)
     m = re.match(r"^(\d{1,6})\.ts$", rest)

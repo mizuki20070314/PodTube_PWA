@@ -138,6 +138,9 @@ def main():
     st, head, body = serve(a, "index.m3u8")
     check(st == 200 and body.count(b"#EXTINF") >= 2, "playlist answers 200 with two segments", "HTTP %d" % st)
     check(b"application/vnd.apple.mpegurl" in head.encode("latin-1"), "playlist content type")
+    st, head, body = serve(a, "master.m3u8")
+    check(st == 200 and b"RESOLUTION=480x270" in body and b"\nindex.m3u8" in body,
+          "master playlist: one variant (index.m3u8) with RESOLUTION=480x270", "HTTP %d" % st)
     st, head, body = serve(a, "0.ts")
     check(st == 200 and len(body) == 2000 and b"video/mp2t" in head.encode("latin-1"), "segment 0 served", "HTTP %d" % st)
     st, head, body = serve(a, "0.ts", rng="bytes=10-19")
@@ -155,6 +158,8 @@ def main():
     check(state(a) == "stopped" and state(b) == "stopped", "idle transcodes stop", "%s %s" % (state(a), state(b)))
     st, head, body = serve(a, "index.m3u8")
     check(st == 410 and b'"gone"' in body, "a stopped transcode answers 410 for its playlist", "HTTP %d" % st)
+    st, head, body = serve(a, "master.m3u8")
+    check(st == 410, "a stopped transcode answers 410 for its master playlist", "HTTP %d" % st)
     st, head, body = serve(a, "500.ts")
     check(st == 410, "a segment that was never made after a stop is 410", "HTTP %d" % st)
     bl.IDLE_STOP = 90

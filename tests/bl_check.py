@@ -111,6 +111,10 @@ def main(argv):
     check(hd.get("content-type", "").startswith("application/vnd.apple.mpegurl"), "playlist content type",
           hd.get("content-type", ""))
     check(first_t <= 90, "the first playlist comes within 90 s", "%.1f s" % first_t)
+    # the movie player opens master.m3u8 (its RESOLUTION gives the picture size); index.m3u8 is the media playlist
+    st_m, hd_m, master = get("%s/hls/%s/bl/master.m3u8" % (base, sid), timeout=60)
+    check(st_m == 200 and b"RESOLUTION=480x270" in master and b"index.m3u8" in master,
+          "master playlist: RESOLUTION=480x270, the variant index.m3u8", "HTTP %d" % st_m)
     if base.startswith("https://"):
         http_url = "http://" + base[len("https://"):] + "/hls/%s/bl/index.m3u8" % sid
         st2, hd2, pl2 = get(http_url, timeout=90)
