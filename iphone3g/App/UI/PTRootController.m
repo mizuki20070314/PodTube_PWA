@@ -241,6 +241,17 @@ static PTRootController *PTRootInstance = nil;
     return [navs objectAtIndex:tabIndex];
 }
 
+- (UIViewController *)rootOfTab:(NSUInteger)index
+{
+    UINavigationController *nav;
+
+    if (index >= [navs count]) {
+        return nil;
+    }
+    nav = [navs objectAtIndex:index];
+    return ([nav.viewControllers count] > 0) ? [nav.viewControllers objectAtIndex:0] : nil;
+}
+
 - (UIViewController *)topController
 {
     UINavigationController *nav = [self selectedNavigation];

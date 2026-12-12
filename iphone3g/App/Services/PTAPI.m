@@ -135,6 +135,12 @@ static NSString *PTNumberString(NSInteger value)
     return [NSString stringWithFormat:@"%ld", (long)value];
 }
 
+/* private: a request with the account's token (see accountRequest:route:body:retried:done: below) */
+@interface PTAPI ()
+- (void)accountRequest:(NSString *)method route:(NSString *)route body:(NSDictionary *)body retried:(BOOL)retried
+                  done:(PTAPIRawBlock)done;
+@end
+
 @implementation PTAPI
 
 + (PTAPI *)shared
@@ -346,6 +352,17 @@ static PTFeed *PTFeedFromComments(NSDictionary *page)
     }
     NSDictionary *body = [NSDictionary dictionaryWithObjectsAndKeys:(token ? token : @""), @"token",
                           (endpoint ? endpoint : @"browse"), @"endpoint", nil];
+    if ([endpoint isEqualToString:@"tv"]) {
+        /* the account's own list (history, Watch later, ...): the server reads it with the account's token, so send it */
+        [self accountRequest:@"POST" route:@"continuation" body:body retried:NO done:^(id json, NSError *error) {
+            PTFeed *feed = error ? nil : [PTFeed feedWithDictionary:PTAsDict(json)];
+            feed.endpoint = @"tv";
+            if (callback) {
+                callback(feed, error);
+            }
+        }];
+        return nil;
+    }
     return [self callMethod:@"POST" route:@"continuation" query:nil body:body done:^(id json, NSError *error) {
         if (callback) {
             callback(error ? nil : [PTFeed feedWithDictionary:PTAsDict(json)], error);
@@ -503,6 +520,59 @@ static PTFeed *PTFeedFromComments(NSDictionary *page)
         if (callback) {
             callback(PTAsDict(json), error);
         }
+    }];
+}
+
+/* ---- account reads, the owner lookup ---- */
+
+/* An account request (the TV client, with the account's access token). The token is refreshed first when it has to be;
+ * an answer that refuses it (code "auth") refreshes it once more and asks again. done gets the parsed JSON or the error. */
+- (void)accountRequest:(NSString *)method route:(NSString *)route body:(NSDictionary *)body retried:(BOOL)retried
+                  done:(PTAPIRawBlock)done
+{
+    PTAPIRawBlock callback = [[done copy] autorelease];
+
+    [[PTAccount shared] tokenWithDone:^(NSString *token, NSError *error) {
+        if (token == nil) {
+            if (callback) {
+                callback(nil, error);
+            }
+            return;
+        }
+        [self callMethod:method route:route query:nil body:body token:token done:^(id json, NSError *e) {
+            if (!retried && [[[e userInfo] objectForKey:PTServerCodeKey] isEqualToString:@"auth"]) {
+                [[PTAccount shared] tokenRefused];
+                [self accountRequest:method route:route body:body retried:YES done:callback];
+                return;
+            }
+            if (callback) {
+                callback(json, e);
+            }
+        }];
+    }];
+}
+
+- (void)accountBrowse:(NSString *)browseId done:(PTAPIFeedBlock)done
+{
+    PTAPIFeedBlock callback = [[done copy] autorelease];
+    NSDictionary *body = [NSDictionary dictionaryWithObject:(browseId ? browseId : @"") forKey:@"browseId"];
+
+    [self accountRequest:@"POST" route:@"acct/browse" body:body retried:NO done:^(id json, NSError *error) {
+        PTFeed *feed = error ? nil : [PTFeed feedWithDictionary:PTAsDict(json)];
+        feed.endpoint = @"tv";
+        if (callback) {
+            callback(feed, error);
+        }
+    }];
+}
+
+- (PTNetToken *)videoOwner:(NSString *)videoId done:(PTAPIDictionaryBlock)done
+{
+    PTAPIDictionaryBlock callback = [[done copy] autorelease];
+    NSDictionary *q = [NSDictionary dictionaryWithObject:(videoId ? videoId : @"") forKey:@"v"];
+
+    return [self callMethod:@"GET" route:@"owner" query:q body:nil done:^(id json, NSError *error) {
+        PTCallDictionary(callback, json, error);
     }];
 }
 

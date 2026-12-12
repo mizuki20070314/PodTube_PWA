@@ -9,6 +9,10 @@
 #import "PTLibraryListController.h"
 #import "PTRouter.h"
 #import "PTSettingsController.h"
+#import "PTAccountListController.h"
+#import "PTNowPlaying.h"
+#import "../Services/PTAPI.h"
+#import "../Services/PTModels.h"
 #import "PTSignInController.h"
 #import "../Services/PTAccount.h"
 #import "PTStrings.h"
@@ -23,9 +27,11 @@
 
 #define PT_LIB_MENU_HISTORY 0
 #define PT_LIB_MENU_LATER 1
-#define PT_LIB_MENU_CHANNELS 2
-#define PT_LIB_MENU_SETTINGS 3
-#define PT_LIB_MENU_COUNT 4
+#define PT_LIB_MENU_LIKED 2
+#define PT_LIB_MENU_PLAYLISTS 3
+#define PT_LIB_MENU_CHANNELS 4
+#define PT_LIB_MENU_SETTINGS 5
+#define PT_LIB_MENU_COUNT 6
 
 @protocol PTLibraryHeaderDelegate <NSObject>
 - (void)libraryHeaderMenu:(NSInteger)row;
@@ -101,6 +107,8 @@
     switch (i) {
         case PT_LIB_MENU_HISTORY: return PTStr(@"library.history");
         case PT_LIB_MENU_LATER: return PTStr(@"library.watchLater");
+        case PT_LIB_MENU_LIKED: return PTStr(@"library.liked");
+        case PT_LIB_MENU_PLAYLISTS: return PTStr(@"library.playlists");
         case PT_LIB_MENU_CHANNELS: return PTStr(@"tab.subs");
         default: return PTStr(@"tab.settings");
     }
@@ -111,6 +119,8 @@
     switch (i) {
         case PT_LIB_MENU_HISTORY: return @"history";
         case PT_LIB_MENU_LATER: return @"watch_later_outline";
+        case PT_LIB_MENU_LIKED: return @"thumb_up_outline";
+        case PT_LIB_MENU_PLAYLISTS: return @"playlist_play";
         case PT_LIB_MENU_CHANNELS: return @"subscriptions_outline";
         default: return @"settings";
     }
@@ -214,10 +224,14 @@
 - (UIView *)accountBlockWidth:(CGFloat)w;
 - (void)accountSignInTapped;
 - (void)accountSignOutTapped;
+- (NSArray *)shelfEntries;
+- (void)refreshAccountShelf;
+- (void)applyAccountShelf:(NSArray *)entries error:(NSError *)error;
 @end
 
 @implementation PTLibraryController {
     PTLibraryHeaderView *header;
+    NSArray *accountShelf;          /* the account's history (its first page) while signed in */
 }
 
 - (id)init
@@ -242,6 +256,7 @@
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
     header.libraryDelegate = nil;
     [header release];
+    [accountShelf release];
     [super dealloc];
 }
 
@@ -265,12 +280,16 @@
 {
     [super viewWillAppear:animated];
     [self reloadHeader];
+    [self refreshAccountShelf];
 }
 
 /* The library posts on every change (a playback saves its position every few seconds): reload only while this
  * screen is on top; viewWillAppear reloads it otherwise. */
 - (void)libraryChanged:(NSNotification *)note
 {
+    if ([[note name] isEqualToString:PTAccountChangedNotification] && self.isViewLoaded) {
+        [self refreshAccountShelf];
+    }
     if (self.isViewLoaded && self.navigationController.topViewController == self) {
         /* on the next pass of the run loop, not now: the change can come from a tap on the header itself (the sign-out),
          * and the header (with that button) must not be freed while the button is still sending its action */
@@ -289,7 +308,7 @@
     if (header == nil || self.table == nil) {
         return;
     }
-    entries = [[PTLibrary shared] entriesInList:PTLibraryHistory];
+    entries = [self shelfEntries];
     n = [entries count];
     if (n > (NSUInteger)PT_LIB_SHELF_MAX) {
         n = (NSUInteger)PT_LIB_SHELF_MAX;
@@ -395,10 +414,16 @@
 {
     switch (row) {
         case PT_LIB_MENU_HISTORY:
-            [PTRouter pushController:[[PTLibraryListController alloc] initWithList:PTLibraryHistory] from:self];
+            [PTLibraryController pushListNamed:@"history" from:self];
             break;
         case PT_LIB_MENU_LATER:
-            [PTRouter pushController:[[PTLibraryListController alloc] initWithList:PTLibraryWatchLater] from:self];
+            [PTLibraryController pushListNamed:@"later" from:self];
+            break;
+        case PT_LIB_MENU_LIKED:
+            [PTLibraryController pushListNamed:@"liked" from:self];
+            break;
+        case PT_LIB_MENU_PLAYLISTS:
+            [PTLibraryController pushListNamed:@"playlists" from:self];
             break;
         case PT_LIB_MENU_CHANNELS:
             [PTRouter pushController:[[PTLibraryListController alloc] initWithList:PTLibraryChannels] from:self];
@@ -411,16 +436,96 @@
 
 - (void)libraryHeaderHistoryAll
 {
-    [PTRouter pushController:[[PTLibraryListController alloc] initWithList:PTLibraryHistory] from:self];
+    [PTLibraryController pushListNamed:@"history" from:self];
 }
 
 - (void)libraryHeaderHistoryItem:(NSInteger)index
 {
-    NSArray *entries = [[PTLibrary shared] entriesInList:PTLibraryHistory];
+    NSArray *entries = [self shelfEntries];
 
     if (index >= 0 && index < (NSInteger)[entries count]) {
         [PTRouter openWatchEntry:[entries objectAtIndex:(NSUInteger)index] playlistId:nil from:self];
     }
+}
+
+/* A menu list, by name ("history", "later", "liked", "playlists"). Signed in (not the demo): history and Watch later are the
+ * account's; liked videos and playlists are the account's only, so signed out they say that a sign-in is needed (the
+ * account list's own message). Signed out, history and Watch later are this device's (PTLibraryListController). */
++ (void)pushListNamed:(NSString *)name from:(UIViewController *)from
+{
+    BOOL account = [[PTAccount shared] usesServer];
+
+    if ([name isEqualToString:@"liked"]) {
+        [PTRouter pushController:[[PTAccountListController alloc] initWithKind:PTAccountListLiked] from:from];
+    } else if ([name isEqualToString:@"playlists"]) {
+        [PTRouter pushController:[[PTAccountListController alloc] initWithKind:PTAccountListPlaylists] from:from];
+    } else if ([name isEqualToString:@"later"]) {
+        if (account) {
+            [PTRouter pushController:[[PTAccountListController alloc] initWithKind:PTAccountListLater] from:from];
+        } else {
+            [PTRouter pushController:[[PTLibraryListController alloc] initWithList:PTLibraryWatchLater] from:from];
+        }
+    } else {
+        if (account) {
+            [PTRouter pushController:[[PTAccountListController alloc] initWithKind:PTAccountListHistory] from:from];
+        } else {
+            [PTRouter pushController:[[PTLibraryListController alloc] initWithList:PTLibraryHistory] from:from];
+        }
+    }
+}
+
+/* The shelf's entries: the account's history (its first page, see refreshAccountShelf) when signed in, this device's otherwise. */
+- (NSArray *)shelfEntries
+{
+    if ([[PTAccount shared] usesServer]) {
+        return (accountShelf != nil) ? accountShelf : [NSArray array];
+    }
+    return [[PTLibrary shared] entriesInList:PTLibraryHistory];
+}
+
+static NSUInteger PTLibraryAccountShelfCount = 0;
+
++ (NSUInteger)accountShelfCount
+{
+    return PTLibraryAccountShelfCount;
+}
+
+/* Signed in: the shelf is the account's history, its first page (asked again when this screen appears and when the account
+ * changes). Signed out there is nothing to ask. The block keeps the screen until the answer has come. */
+- (void)refreshAccountShelf
+{
+    PTLibraryController *keep = [self retain];
+
+    if (![[PTAccount shared] usesServer]) {
+        [self applyAccountShelf:nil error:nil];
+        [keep release];
+        return;
+    }
+    [[PTAPI shared] accountBrowse:@"FEhistory" done:^(PTFeed *feed, NSError *error) {
+        NSMutableArray *entries = [NSMutableArray array];
+        NSUInteger i;
+
+        for (i = 0; error == nil && feed != nil && feed.items != nil && i < [feed.items count]
+                    && [entries count] < PT_LIB_SHELF_MAX; i++) {
+            PTVideo *v = [[feed.items objectAtIndex:i] video];
+
+            if (v != nil && [v.videoId length] > 0) {
+                [entries addObject:[PTNowPlaying entryForVideoId:v.videoId title:v.title channel:v.channelName
+                                                       channelId:v.channelId thumb:v.thumbnail duration:v.duration]];
+            }
+        }
+        [keep applyAccountShelf:(error == nil ? entries : nil) error:error];
+        [keep release];
+    }];
+}
+
+/* The account's shelf is replaced (nil: signed out, or the page could not be read: the shelf is empty). */
+- (void)applyAccountShelf:(NSArray *)entries error:(NSError *)error
+{
+    [accountShelf release];
+    accountShelf = [entries copy];
+    PTLibraryAccountShelfCount = [accountShelf count];
+    [self reloadHeader];
 }
 
 @end

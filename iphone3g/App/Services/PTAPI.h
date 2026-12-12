@@ -33,6 +33,15 @@ NSString *PTURLEncodeComponent(NSString *text);
 /* the same with the account's token given by the caller (nil: the guest feed); the caller has waited for the token */
 - (PTNetToken *)homeSeen:(NSArray *)seenVideoIds fresh:(BOOL)fresh token:(NSString *)token done:(PTAPIFeedBlock)done;
 
+/* owner (GET owner?v=): the channel of a video as {channel: {id, name, avatar, handle} or null}. The channel directory asks
+ * this for the rows whose channel is not known (see PTChannelDirectory). */
+- (PTNetToken *)videoOwner:(NSString *)videoId done:(PTAPIDictionaryBlock)done;
+
+/* An account's browse page (POST acct/browse, read with the signed-in account): FEhistory, VLWL (watch later), VLLL (liked
+ * videos) or FEplaylist_aggregation (playlists). The feed's endpoint is "tv", so its continuation is read with the account.
+ * done gets an error (not signed in, the server) or the first page. */
+- (void)accountBrowse:(NSString *)browseId done:(PTAPIFeedBlock)done;
+
 /* continuation (POST): the next page of a feed. endpoint is the feed's "endpoint" ("browse", "tv" or "comments"). */
 - (PTNetToken *)continuation:(NSString *)token endpoint:(NSString *)endpoint done:(PTAPIFeedBlock)done;
 

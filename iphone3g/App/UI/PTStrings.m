@@ -174,6 +174,13 @@ static const char *const PTStringTable[][3] = {
     { "demo.channel1", "デモチャンネル 1", "Demo channel 1" },
     { "demo.channel2", "デモチャンネル 2", "Demo channel 2" },
     { "demo.channel3", "デモチャンネル 3", "Demo channel 3" },
+
+    /* the account's lists (PTAccountListController) and the library menu */
+    { "library.liked", "高く評価した動画", "Liked videos" },
+    { "library.playlists", "再生リスト", "Playlists" },
+    { "library.emptyLiked", "高く評価した動画はまだありません", "No liked videos yet" },
+    { "library.emptyPlaylists", "再生リストはまだありません", "No playlists yet" },
+    { "account.signInRequired", "ログインが必要です。「マイページ」からログインしてください。", "Sign-in required. Sign in from the You tab." },
 };
 
 static NSDictionary *PTStringCache(void)

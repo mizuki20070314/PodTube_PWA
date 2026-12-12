@@ -24,6 +24,10 @@
 - (UINavigationController *)selectedNavigation;
 - (UIViewController *)topController;
 
+/* The first screen of a tab (0 Home, 1 Shorts, 2 Subscriptions, 3 You), whether or not it is on screen; nil if there is none.
+ * The debug control reads the Home feed this way. */
+- (UIViewController *)rootOfTab:(NSUInteger)index;
+
 /* A tap on a tab: another tab is selected; the selected tab is popped to its root and scrolled to the top. animated is
  * NO for the debug control (its screenshots are taken at once). */
 - (void)tabTapped:(NSUInteger)index animated:(BOOL)animated;

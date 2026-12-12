@@ -32,6 +32,9 @@
 @property (nonatomic, assign) BOOL paginates;                      /* default YES: load the next page near the end */
 @property (nonatomic, copy) NSString *emptyMessage;                /* shown with no rows; nil = "Nothing found" */
 @property (nonatomic, readonly, assign) BOOL loadingFirst;
+@property (nonatomic, readonly, assign) BOOL refreshing;            /* the first page is loading for a pull-to-refresh */
+@property (nonatomic, assign) BOOL resolvesChannelAvatars;          /* a video row without an icon gets it from the
+                                                                     * channel directory, or the server is asked (PTChannelDirectory) */
 
 /* Loads the first page again (also the pull-to-refresh and the retry of the message). */
 - (void)reloadFromStart;
@@ -41,6 +44,16 @@
 
 /* Table reload plus the footer and the message. Call after the rows changed in place. */
 - (void)reloadRows;
+
+/* Starts a pull-to-refresh (the user's pull does the same): the first page is loaded again, marked as a refresh. */
+- (void)beginRefresh;
+
+/* A video row became visible (called once per row when its cell is about to show). A subclass hook: Home marks the video
+ * as shown, the original's "seen" list. */
+- (void)rowDisplayed:(PTListRow *)row;
+
+/* The video rows and how many of them have an icon: {videos, withAvatar} (the debug state). */
+- (NSDictionary *)avatarCounts;
 
 - (void)scrollToTop;
 /* The table's top inset: the pull header while refreshing, by default. A subclass that pins a view above the list

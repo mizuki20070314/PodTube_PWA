@@ -22,6 +22,10 @@
 #import "../UI/PTSettingsController.h"
 #import "../UI/PTSignInController.h"
 #import "../UI/PTHomeController.h"
+#import "../UI/PTLibraryController.h"
+#import "../UI/PTAccountListController.h"
+#import "../Services/PTChannelDirectory.h"
+#import "../Services/PTHomeSeen.h"
 #import "../UI/PTWatchController.h"
 #import "../UI/PTMiniPlayer.h"
 #import "../UI/PTLibraryListController.h"
@@ -273,6 +277,34 @@
         /* the mode of the last home request: "account", "guest", or "none" */
         [d setObject:[PTHomeController lastMode] forKey:@"homeMode"];
     }
+    {
+        /* the Home feed: the avatars of its video rows (with / of the rows), the videos shown (PTHomeSeen), the first ten ids
+         * of the last home page (the refresh log compares them) */
+        UIViewController *homeRoot = [[PTRootController shared] rootOfTab:0];
+
+        if ([homeRoot isKindOfClass:[PTFeedController class]]) {
+            [d setObject:[(PTFeedController *)homeRoot avatarCounts] forKey:@"homeAvatars"];
+        }
+        [d setObject:[NSNumber numberWithUnsignedInteger:[[PTHomeSeen shared] count]] forKey:@"homeSeen"];
+        [d setObject:[PTHomeController lastTop10] forKey:@"homeTop10"];
+    }
+    {
+        /* the account's lists: the items of each first page loaded (0 before a load, or signed out), the history shelf, and
+         * the channels whose icon the directory knows */
+        NSMutableDictionary *lists = [NSMutableDictionary dictionaryWithCapacity:4];
+
+        [lists setObject:[NSNumber numberWithUnsignedInteger:[PTAccountListController countForKind:PTAccountListHistory]]
+                  forKey:@"history"];
+        [lists setObject:[NSNumber numberWithUnsignedInteger:[PTAccountListController countForKind:PTAccountListLater]]
+                  forKey:@"later"];
+        [lists setObject:[NSNumber numberWithUnsignedInteger:[PTAccountListController countForKind:PTAccountListLiked]]
+                  forKey:@"liked"];
+        [lists setObject:[NSNumber numberWithUnsignedInteger:[PTAccountListController countForKind:PTAccountListPlaylists]]
+                  forKey:@"playlists"];
+        [d setObject:lists forKey:@"accountLists"];
+        [d setObject:[NSNumber numberWithUnsignedInteger:[PTLibraryController accountShelfCount]] forKey:@"shelf"];
+        [d setObject:[NSNumber numberWithUnsignedInteger:[[PTChannelDirectory shared] count]] forKey:@"channelDirectory"];
+    }
     [audio setObject:(a.videoId != nil ? a.videoId : @"") forKey:@"videoId"];
     [audio setObject:[NSNumber numberWithDouble:a.currentTime] forKey:@"time"];
     [audio setObject:[NSNumber numberWithDouble:a.duration] forKey:@"duration"];
@@ -349,14 +381,13 @@
             /* the settings are pushed on the selected tab (the gear on the library tab, or the top bar's icon) */
             [PTRouter pushController:[[PTSettingsController alloc] init] from:from];
         } else if ([kind isEqualToString:@"list"]) {
-            /* a library list of the library tab's menu: history, later (watch later) or channels */
-            PTLibraryList which = PTLibraryHistory;
-            if ([arg isEqualToString:@"later"]) {
-                which = PTLibraryWatchLater;
-            } else if ([arg isEqualToString:@"channels"]) {
-                which = PTLibraryChannels;
+            /* a list of the library tab's menu, opened as the menu opens it: history, later, liked or playlists (the account's
+             * when signed in, see PTLibraryController), or the channels */
+            if ([arg isEqualToString:@"channels"]) {
+                [PTRouter pushController:[[PTLibraryListController alloc] initWithList:PTLibraryChannels] from:from];
+            } else {
+                [PTLibraryController pushListNamed:arg from:from];
             }
-            [PTRouter pushController:[[PTLibraryListController alloc] initWithList:which] from:from];
         }
     } else if ([cmd isEqualToString:@"comments"]) {
         /* the comments card of the watch page on top */
@@ -423,6 +454,15 @@
             [watch debugTapPlay];
         } else {
             NSLog(@"PTCTL tapplay: no watch page on screen");
+        }
+    } else if ([cmd isEqualToString:@"refreshhome"]) {
+        /* a pull-to-refresh of the Home feed (the pull itself cannot be sent): the same as the user's pull */
+        UIViewController *home = [[PTRootController shared] rootOfTab:0];
+
+        if ([home isKindOfClass:[PTHomeController class]]) {
+            [(PTHomeController *)home beginRefresh];
+        } else {
+            NSLog(@"PTCTL refreshhome: the Home feed is not there");
         }
     } else if ([cmd isEqualToString:@"state"]) {
         [self writeState];

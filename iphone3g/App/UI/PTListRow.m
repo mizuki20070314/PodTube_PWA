@@ -3,6 +3,7 @@
  */
 #import "PTListRow.h"
 
+#import "../Services/PTChannelDirectory.h"
 #import "../Services/PTJSON.h"
 #import "../Services/PTNet.h"
 #import "PTStrings.h"
@@ -87,6 +88,20 @@ static CGFloat PTCommentHeight(NSString *text)
     r.channelName = video.channelName;
     r.channelId = video.channelId;
     r.avatarURL = video.channelAvatar;
+    if ([r.avatarURL length] > 0) {
+        [[PTChannelDirectory shared] learnVideo:video];
+    } else {
+        /* the feed did not name the icon (the signed-in TV format): the channel directory knows it, or it is asked for when
+         * the row is shown (PTFeedController fillAvatarOfRow:) */
+        NSString *known = [[PTChannelDirectory shared] avatarForChannelId:video.channelId name:video.channelName];
+
+        if (known != nil) {
+            r.avatarURL = known;
+        }
+        if ([r.channelId length] == 0) {
+            r.channelId = [[PTChannelDirectory shared] channelIdForName:video.channelName];
+        }
+    }
     if (video.isShort) {
         r.tall = YES;
         r.height = PT_TALL_ROW_H;

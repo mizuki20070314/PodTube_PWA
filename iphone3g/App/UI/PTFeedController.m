@@ -7,6 +7,7 @@
 
 #import "../Library/PTLibrary.h"
 #import "../Services/PTErrors.h"
+#import "../Services/PTChannelDirectory.h"
 #import "../Services/PTImageCache.h"
 #import "../Services/PTModels.h"
 #import "../Services/PTNet.h"
@@ -42,6 +43,7 @@
 - (void)requestImageForRow:(PTListRow *)row url:(NSString *)url size:(CGSize)size avatar:(BOOL)avatar
                     notify:(BOOL)notify;
 - (void)startImageForRow:(PTListRow *)row notify:(BOOL)notify;
+- (void)fillAvatarOfRow:(PTListRow *)row;
 - (void)cancelAllImages;
 - (void)cancelOffscreenImages;
 - (void)settleImages;
@@ -71,11 +73,12 @@
     BOOL refreshing;
     BOOL capped;
     BOOL pullToRefresh;
+    BOOL resolvesChannelAvatars;
     BOOL paginates;
     PTListRow *menuRow;                 /* the row whose more menu is open (retained) */
 }
 
-@synthesize table, rows, pullToRefresh, paginates, emptyMessage, loadingFirst;
+@synthesize table, rows, pullToRefresh, paginates, emptyMessage, loadingFirst, refreshing, resolvesChannelAvatars;
 
 - (id)init
 {
@@ -84,6 +87,8 @@
         rows = [[NSMutableArray alloc] init];
         imageRows = [[NSMutableArray alloc] init];
         pullToRefresh = YES;
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(channelDirectoryChanged:)
+                                                     name:PTChannelDirectoryChangedNotification object:nil];
         paginates = YES;
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(miniPlayerChanged:)
                                                      name:PTMiniPlayerVisibilityChangedNotification object:nil];
@@ -684,6 +689,82 @@
         return 0;
     }
     return [[rows objectAtIndex:ip.row] height];
+}
+
+/* A row is about to show. A video row without an icon takes it from the channel directory (or the server is asked for it,
+ * throttled); then the subclass is told (Home marks the video as shown). */
+- (void)tableView:(UITableView *)tv willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)ip
+{
+    PTListRow *row;
+
+    if (ip.row >= [rows count]) {
+        return;
+    }
+    row = [rows objectAtIndex:ip.row];
+    if (resolvesChannelAvatars && row.kind == PTRowVideo) {
+        [self fillAvatarOfRow:row];
+    }
+    [self rowDisplayed:row];
+}
+
+- (void)fillAvatarOfRow:(PTListRow *)row
+{
+    NSString *avatar;
+
+    if ([row.avatarURL length] > 0 || [row.identifier length] == 0) {
+        return;
+    }
+    avatar = [[PTChannelDirectory shared] avatarForChannelId:row.channelId name:row.channelName];
+    if (avatar == nil) {
+        [[PTChannelDirectory shared] resolveVideoId:row.identifier channelName:row.channelName];
+        return;
+    }
+    row.avatarURL = avatar;
+    if ([row.channelId length] == 0) {
+        row.channelId = [[PTChannelDirectory shared] channelIdForName:row.channelName];
+    }
+    [self startImageForRow:row notify:YES];
+}
+
+/* The directory learnt an icon: the visible rows that waited for one get it now. */
+- (void)channelDirectoryChanged:(NSNotification *)note
+{
+    NSArray *visible;
+    NSUInteger i;
+
+    if (!resolvesChannelAvatars || table == nil) {
+        return;
+    }
+    visible = [table indexPathsForVisibleRows];
+    for (i = 0; i < [visible count]; i++) {
+        NSIndexPath *ip = [visible objectAtIndex:i];
+
+        if (ip.row < [rows count] && [[rows objectAtIndex:ip.row] kind] == PTRowVideo) {
+            [self fillAvatarOfRow:[rows objectAtIndex:ip.row]];
+        }
+    }
+}
+
+- (void)rowDisplayed:(PTListRow *)row
+{
+}
+
+- (NSDictionary *)avatarCounts
+{
+    NSUInteger videos = 0, withAvatar = 0, i;
+
+    for (i = 0; i < [rows count]; i++) {
+        PTListRow *row = [rows objectAtIndex:i];
+
+        if (row.kind == PTRowVideo && !row.tall) {
+            videos++;
+            if ([row.avatarURL length] > 0 || row.avatar != nil) {
+                withAvatar++;
+            }
+        }
+    }
+    return [NSDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithUnsignedInteger:videos], @"videos",
+            [NSNumber numberWithUnsignedInteger:withAvatar], @"withAvatar", nil];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip

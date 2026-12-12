@@ -9,4 +9,7 @@
 /* The mode of the last home request sent: "account", "guest", or "none" before any (the debug state's homeMode). */
 + (NSString *)lastMode;
 
+/* The first ten video ids of the last home page (the refresh log compares them). */
++ (NSArray *)lastTop10;
+
 @end
