@@ -10,4 +10,13 @@
 
 @interface PTSignInController : UIViewController
 
+/* Pushes a sign-in screen on the navigation stack of from. PTRouter takes the +1 of its argument (and releases it),
+ * so the screen is handed over from alloc, never autoreleased: an autoreleased screen is freed while the stack still
+ * holds it, and the next pop of it crashes (iPhone 3G, 2026-12-12 23:39). Every entry point uses this method. */
++ (void)pushFrom:(UIViewController *)from;
+
+/* Debug only (ctl signinsim, on the sign-in screen on top): the success path of an approval, with demo data. No token
+ * is saved and no request is made. The screen does exactly what it does after a real approval. */
+- (void)simulateApproval;
+
 @end

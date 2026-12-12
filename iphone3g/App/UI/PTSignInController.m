@@ -12,6 +12,7 @@
 #import "../Services/PTErrors.h"
 #import "../Services/PTJSON.h"
 #import "../Services/PTNet.h"
+#import "PTRouter.h"
 #import "PTStrings.h"
 #import "PTTheme.h"
 
@@ -47,8 +48,15 @@
     BOOL signedIn;
 }
 
+/* Every entry point pushes the screen this way (see PTSignInController.h). */
++ (void)pushFrom:(UIViewController *)from
+{
+    [PTRouter pushController:[[PTSignInController alloc] init] from:from];
+}
+
 - (void)dealloc
 {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [self stopWaiting];
     [userCode release];
     [deviceCode release];
@@ -335,11 +343,7 @@
             [self showStatus:PTStr(@"signin.failed") needsNewCode:YES];
             return;
         }
-        [[PTAccount shared] adoptAccessToken:access refreshToken:refresh expiresIn:[r pt_double:@"expiresIn"]];
-        signedIn = YES;
-        [self stopWaiting];
-        [self showStatus:PTStr(@"signin.done") needsNewCode:NO];
-        [self leave];
+        [self approvedWithAccess:access refresh:refresh expiresIn:[r pt_double:@"expiresIn"]];
     } else if ([status isEqualToString:@"pending"]) {
         [self schedulePoll:pollEvery];
     } else if ([status isEqualToString:@"slow_down"]) {
@@ -363,10 +367,38 @@
     [self showStatus:PTStr(@"signin.expired") needsNewCode:YES];
 }
 
-/* Back to the screen that opened this one. */
+/* An approval from the server: the tokens are saved (PTAccount), then the same finish as a simulated approval. */
+- (void)approvedWithAccess:(NSString *)access refresh:(NSString *)refresh expiresIn:(NSTimeInterval)seconds
+{
+    [[PTAccount shared] adoptAccessToken:access refreshToken:refresh expiresIn:seconds];
+    [self finishApproval];
+}
+
+/* What the screen does on an approval, whoever gave it: it stops, says so, and goes back. The pop is deferred to the next
+ * run loop pass, so it does not run inside the network callback (or the tap) that brought the approval. */
+- (void)finishApproval
+{
+    signedIn = YES;
+    [self stopWaiting];
+    [self showStatus:PTStr(@"signin.done") needsNewCode:NO];
+    [self performSelector:@selector(leave) withObject:nil afterDelay:0];
+}
+
+/* ctl signinsim: the same finish, with the account changed in memory only (PTAccount simulateSignIn: demo data). */
+- (void)simulateApproval
+{
+    if (signedIn) {
+        return;
+    }
+    NSLog(@"PTSIGNIN simulated approval (demo data, nothing saved)");
+    [[PTAccount shared] simulateSignIn];
+    [self finishApproval];
+}
+
+/* Back to the screen that opened this one. Only if this screen is still on top (a second pop would remove another screen). */
 - (void)leave
 {
-    if (self.navigationController != nil) {
+    if (self.navigationController != nil && self.navigationController.topViewController == self) {
         [self.navigationController popViewControllerAnimated:YES];
     }
 }

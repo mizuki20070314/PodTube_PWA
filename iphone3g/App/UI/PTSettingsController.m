@@ -381,10 +381,11 @@ static NSArray *PTRegions(void)
     PTAccount *account = [PTAccount shared];
 
     if (![account signedIn]) {
-        [PTRouter pushController:[[[PTSignInController alloc] init] autorelease] from:self];
+        [PTSignInController pushFrom:self];
     } else if (row == 1) {
         [account signOut];
-        [table reloadData];
+        /* the rows are reloaded on the next pass of the run loop: this row must not go while its own tap is handled */
+        [table performSelector:@selector(reloadData) withObject:nil afterDelay:0];
     }
 }
 

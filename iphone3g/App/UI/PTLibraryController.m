@@ -239,6 +239,7 @@
 - (void)dealloc
 {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
     header.libraryDelegate = nil;
     [header release];
     [super dealloc];
@@ -271,7 +272,10 @@
 - (void)libraryChanged:(NSNotification *)note
 {
     if (self.isViewLoaded && self.navigationController.topViewController == self) {
-        [self reloadHeader];
+        /* on the next pass of the run loop, not now: the change can come from a tap on the header itself (the sign-out),
+         * and the header (with that button) must not be freed while the button is still sending its action */
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(reloadHeader) object:nil];
+        [self performSelector:@selector(reloadHeader) withObject:nil afterDelay:0];
     }
 }
 
@@ -378,7 +382,7 @@
 
 - (void)accountSignInTapped
 {
-    [PTRouter pushController:[[[PTSignInController alloc] init] autorelease] from:self];
+    [PTSignInController pushFrom:self];
 }
 
 - (void)accountSignOutTapped

@@ -340,7 +340,7 @@
             [s submit:arg];
         } else if ([kind isEqualToString:@"signin"]) {
             /* the sign-in screen: it asks the server for a code, and waits there (nothing is signed in unless approved) */
-            [PTRouter pushController:[[PTSignInController alloc] init] from:from];
+            [PTSignInController pushFrom:from];
         } else if ([kind isEqualToString:@"settings"]) {
             /* the settings are pushed on the selected tab (the gear on the library tab, or the top bar's icon) */
             [PTRouter pushController:[[PTSettingsController alloc] init] from:from];
@@ -393,6 +393,15 @@
     } else if ([cmd isEqualToString:@"demoaccount"] && [w count] > 1) {
         /* the demo account: demo name and channels, no account requests; in memory only (not kept after a restart) */
         [[PTAccount shared] setDemo:[[w objectAtIndex:1] isEqualToString:@"on"]];
+    } else if ([cmd isEqualToString:@"signinsim"]) {
+        /* the success path of an approval on the sign-in screen on top, with demo data (no token, no request) */
+        UIViewController *top = [self top];
+
+        if ([top isKindOfClass:[PTSignInController class]]) {
+            [(PTSignInController *)top simulateApproval];
+        } else {
+            NSLog(@"PTCTL signinsim: no sign-in screen on top");
+        }
     } else if ([cmd isEqualToString:@"closemini"]) {
         [[PTMiniPlayer shared] closeFromReason:@"closemini"];
     } else if ([cmd isEqualToString:@"tappicture"]) {

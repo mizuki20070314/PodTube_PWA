@@ -80,4 +80,9 @@ typedef void (^PTAccountDoneBlock)(NSError *error);
  * the local list back. */
 - (void)syncWatchLater:(NSDictionary *)entry;
 
+/* Debug only (ctl signinsim): the state an approval leaves, with demo data. The demo overlay is on at once, and the
+ * profile and channel answers come a moment later, as the real ones do. Nothing is saved and no request is made, so a
+ * saved sign-in is not touched. */
+- (void)simulateSignIn;
+
 @end

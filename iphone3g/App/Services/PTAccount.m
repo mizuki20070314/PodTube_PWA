@@ -351,7 +351,10 @@ static NSString *PTAccountText(NSDictionary *d, NSString *key)
     NSString *revoke = [refreshToken copy];
 
     if (demoOn) {
+        /* the demo is an overlay on the saved sign-in: its sign-out only leaves the demo and keeps the saved account */
+        [revoke release];
         [self setDemo:NO];
+        return;
     }
     [self forgetAccount];
     [self answerWaitingWithToken:nil error:PTMakeError(PTErrorKey, @"signed out")];
@@ -396,6 +399,30 @@ static NSString *PTAccountText(NSDictionary *d, NSString *key)
             [[PTLibrary shared] toggleSubscription:[NSDictionary dictionaryWithObjectsAndKeys:cid, @"id", nil]];
         }
     }
+}
+
+/* ---- debug: the simulated approval (ctl signinsim) ---- */
+
+- (void)simulateSignIn
+{
+    demoOn = YES;
+    NSLog(@"PTACCOUNT simulated sign-in on (demo data, nothing saved)");
+    [self postChanged];
+    [self performSelector:@selector(simulatedAnswersArrived) withObject:nil afterDelay:1.2];
+}
+
+/* The demo's channels and profile arrive, as the real sync's answers do after an approval. */
+- (void)simulatedAnswersArrived
+{
+    if (!demoOn) {
+        return;
+    }
+    [[PTLibrary shared] mergeChannels:[NSArray arrayWithObjects:
+        [NSDictionary dictionaryWithObjectsAndKeys:@"demo-channel-1", @"id", PTStr(@"demo.channel1"), @"name", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys:@"demo-channel-2", @"id", PTStr(@"demo.channel2"), @"name", nil],
+        [NSDictionary dictionaryWithObjectsAndKeys:@"demo-channel-3", @"id", PTStr(@"demo.channel3"), @"name", nil],
+        nil]];
+    [self postChanged];
 }
 
 /* ---- reads of the account ---- */
