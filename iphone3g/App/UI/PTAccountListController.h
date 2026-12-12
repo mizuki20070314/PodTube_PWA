@@ -21,4 +21,7 @@ typedef enum {
 /* The number of items of the last first page this kind loaded (0 before any load): the debug state's accountLists. */
 + (NSUInteger)countForKind:(PTAccountListKind)kind;
 
+/* The video (or playlist) ids of the last first page this kind loaded, in the page's order (at most 40): the debug state. */
++ (NSArray *)lastIdsForKind:(PTAccountListKind)kind;
+
 @end

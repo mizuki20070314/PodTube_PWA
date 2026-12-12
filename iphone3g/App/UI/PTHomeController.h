@@ -12,4 +12,7 @@
 /* The first ten video ids of the last home page (the refresh log compares them). */
 + (NSArray *)lastTop10;
 
+/* The rows whose cells were about to show since launch (the debug state's homeDisplayed). */
++ (NSUInteger)displayCount;
+
 @end

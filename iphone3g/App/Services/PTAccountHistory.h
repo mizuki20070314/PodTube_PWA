@@ -12,6 +12,17 @@
 
 + (PTAccountHistory *)shared;
 
+/* historyoff (debug): while it is on, no track call is sent, so a play is not recorded in the account's history. A debug
+ * build (the provisioning file's debug flag) starts with it on; the debug control's "historyoff on|off" sets it. A track
+ * call that is not sent is counted as skipped and logged (PTACCOUNT track start|end skipped (historyoff)). */
++ (BOOL)recordingOff;
++ (void)setRecordingOff:(BOOL)off;
+
+/* The track calls sent (start and end requests made) and skipped since launch: the debug state. */
++ (NSUInteger)trackStarts;
++ (NSUInteger)trackEnds;
++ (NSUInteger)trackSkipped;
+
 /* A video starts playing at seconds (its resume position). An open play is replaced. */
 - (void)startedVideo:(NSString *)videoId position:(double)seconds;
 

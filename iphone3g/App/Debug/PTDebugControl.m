@@ -26,6 +26,7 @@
 #import "../UI/PTAccountListController.h"
 #import "../Services/PTChannelDirectory.h"
 #import "../Services/PTHomeSeen.h"
+#import "../Services/PTAccountHistory.h"
 #import "../UI/PTWatchController.h"
 #import "../UI/PTMiniPlayer.h"
 #import "../UI/PTLibraryListController.h"
@@ -304,6 +305,24 @@
         [d setObject:lists forKey:@"accountLists"];
         [d setObject:[NSNumber numberWithUnsignedInteger:[PTLibraryController accountShelfCount]] forKey:@"shelf"];
         [d setObject:[NSNumber numberWithUnsignedInteger:[[PTChannelDirectory shared] count]] forKey:@"channelDirectory"];
+        [d setObject:[NSNumber numberWithUnsignedInteger:[PTHomeController displayCount]] forKey:@"homeDisplayed"];
+    }
+    {
+        /* the account's history recording (historyOff: on = no track call is sent) and the track calls since launch */
+        [d setObject:[NSNumber numberWithBool:[PTAccountHistory recordingOff]] forKey:@"historyOff"];
+        [d setObject:[NSNumber numberWithUnsignedInteger:[PTAccountHistory trackStarts]] forKey:@"trackStarts"];
+        [d setObject:[NSNumber numberWithUnsignedInteger:[PTAccountHistory trackEnds]] forKey:@"trackEnds"];
+        [d setObject:[NSNumber numberWithUnsignedInteger:[PTAccountHistory trackSkipped]] forKey:@"trackSkipped"];
+    }
+    {
+        /* the video (or playlist) ids of the first page of each account list, in order (where a video is in the history) */
+        NSMutableDictionary *ids = [NSMutableDictionary dictionaryWithCapacity:4];
+
+        [ids setObject:[PTAccountListController lastIdsForKind:PTAccountListHistory] forKey:@"history"];
+        [ids setObject:[PTAccountListController lastIdsForKind:PTAccountListLater] forKey:@"later"];
+        [ids setObject:[PTAccountListController lastIdsForKind:PTAccountListLiked] forKey:@"liked"];
+        [ids setObject:[PTAccountListController lastIdsForKind:PTAccountListPlaylists] forKey:@"playlists"];
+        [d setObject:ids forKey:@"accountIds"];
     }
     [audio setObject:(a.videoId != nil ? a.videoId : @"") forKey:@"videoId"];
     [audio setObject:[NSNumber numberWithDouble:a.currentTime] forKey:@"time"];
@@ -455,6 +474,9 @@
         } else {
             NSLog(@"PTCTL tapplay: no watch page on screen");
         }
+    } else if ([cmd isEqualToString:@"historyoff"] && [w count] > 1) {
+        /* the account's history recording (debug): on = no track call is sent (a debug build starts on), off = plays are recorded */
+        [PTAccountHistory setRecordingOff:[[w objectAtIndex:1] isEqualToString:@"on"]];
     } else if ([cmd isEqualToString:@"refreshhome"]) {
         /* a pull-to-refresh of the Home feed (the pull itself cannot be sent): the same as the user's pull */
         UIViewController *home = [[PTRootController shared] rootOfTab:0];

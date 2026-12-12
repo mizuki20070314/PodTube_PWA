@@ -29,6 +29,7 @@
 static NSString *PTHomeModeLast = nil;      /* "account" or "guest": the mode of the last home request sent */
 static NSArray *PTHomeTop10Last = nil;      /* the first ten video ids of the last home page */
 static BOOL PTHomeFirstDone = NO;
+static NSUInteger PTHomeDisplayCount = 0;  /* rows whose cells were about to show (rowDisplayed:) */
 
 /* The ids of the first videos of a page (at most max), in the page's order. */
 static NSArray *PTHomeTopIds(PTFeed *feed, NSUInteger max)
@@ -60,6 +61,11 @@ static NSArray *PTHomeTopIds(PTFeed *feed, NSUInteger max)
 + (NSArray *)lastTop10
 {
     return (PTHomeTop10Last != nil) ? PTHomeTop10Last : [NSArray array];
+}
+
++ (NSUInteger)displayCount
+{
+    return PTHomeDisplayCount;
 }
 
 - (id)init
@@ -136,6 +142,7 @@ static NSArray *PTHomeTopIds(PTFeed *feed, NSUInteger max)
 /* A video row was shown: the video is remembered as shown (the original's HomeSeen.mark). */
 - (void)rowDisplayed:(PTListRow *)row
 {
+    PTHomeDisplayCount++;
     if (row.kind == PTRowVideo) {
         [[PTHomeSeen shared] markVideoId:row.identifier];
     }

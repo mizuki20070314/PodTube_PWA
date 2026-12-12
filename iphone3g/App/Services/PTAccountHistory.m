@@ -10,6 +10,7 @@
 #import "PTAPI.h"
 #import "PTErrors.h"
 #import "PTJSON.h"
+#import "PTSettings.h"
 
 #define PT_HISTORY_MIN_WATCHED 5.0        /* seconds: a shorter play is not reported (as the PWA does) */
 #define PT_HISTORY_PAUSE 600.0            /* seconds: after three refusals in a row, nothing is sent for this long */
@@ -25,6 +26,20 @@ static NSString *PTNewCPN(void)
     }
     buf[16] = 0;
     return [NSString stringWithUTF8String:buf];
+}
+
+/* historyoff (see recordingOff in the header): the flag, once it is set or read, and the track calls since launch */
+static BOOL PTRecordingOff = NO;
+static BOOL PTRecordingOffSet = NO;
+static NSUInteger PTTrackStarts = 0;
+static NSUInteger PTTrackEnds = 0;
+static NSUInteger PTTrackSkipped = 0;
+
+/* A track call that is not sent because of historyoff: counted and logged; no request is made. */
+static void PTHistorySkip(NSString *what, NSString *vid)
+{
+    PTTrackSkipped++;
+    NSLog(@"PTACCOUNT track %@ skipped (historyoff) %@", what, vid);
 }
 
 @implementation PTAccountHistory {
@@ -50,6 +65,37 @@ static NSString *PTNewCPN(void)
     return shared;
 }
 
++ (BOOL)recordingOff
+{
+    if (!PTRecordingOffSet) {
+        PTRecordingOff = [[PTSettings shared] debugControl];     /* a debug build starts with it on */
+        PTRecordingOffSet = YES;
+    }
+    return PTRecordingOff;
+}
+
++ (void)setRecordingOff:(BOOL)off
+{
+    PTRecordingOff = off;
+    PTRecordingOffSet = YES;
+    NSLog(@"PTACCOUNT history recording %@ (historyoff)", off ? @"off" : @"on");
+}
+
++ (NSUInteger)trackStarts
+{
+    return PTTrackStarts;
+}
+
++ (NSUInteger)trackEnds
+{
+    return PTTrackEnds;
+}
+
++ (NSUInteger)trackSkipped
+{
+    return PTTrackSkipped;
+}
+
 - (void)dealloc
 {
     [videoId release];
@@ -66,6 +112,15 @@ static NSString *PTNewCPN(void)
     double from;
 
     if (![account signedIn] || [account demo] || [vid length] == 0) {
+        return;
+    }
+    if ([PTAccountHistory recordingOff]) {
+        /* historyoff: no request, and this play is not open, so its end is not sent either */
+        [videoId release];
+        videoId = nil;
+        [watchtimeURL release];
+        watchtimeURL = nil;
+        PTHistorySkip(@"start", vid);
         return;
     }
     if (failures >= 3) {
@@ -97,6 +152,7 @@ static NSString *PTNewCPN(void)
             [play release];
             return;
         }
+        PTTrackStarts++;
         [[PTAPI shared] accountTrackStart:video cpn:play position:from token:token done:^(NSDictionary *r, NSError *e) {
             if (e != nil) {
                 if ([e code] != PTErrorNetwork) {
@@ -125,6 +181,15 @@ static NSString *PTNewCPN(void)
     if (videoId == nil || ended) {
         return;
     }
+    if ([PTAccountHistory recordingOff]) {
+        /* historyoff while this play was open (it was started before): its end is not sent */
+        PTHistorySkip(@"end", videoId);
+        [videoId release];
+        videoId = nil;
+        [watchtimeURL release];
+        watchtimeURL = nil;
+        return;
+    }
     ended = YES;
     endedAt = (seconds > 0) ? seconds : 0;
     if ([watchtimeURL length] > 0) {
@@ -143,11 +208,16 @@ static NSString *PTNewCPN(void)
     if (sent || to - from < PT_HISTORY_MIN_WATCHED || [watchtimeURL length] == 0) {
         return;
     }
+    if ([PTAccountHistory recordingOff]) {
+        PTHistorySkip(@"end", @"");                    /* historyoff: the start answered, but the end is not sent */
+        return;
+    }
     sent = YES;
     wt = [watchtimeURL copy];
     play = [cpn copy];
     [[PTAccount shared] tokenWithDone:^(NSString *token, NSError *error) {
         if (token != nil) {
+            PTTrackEnds++;
             [[PTAPI shared] accountTrackEnd:wt cpn:play from:from to:to token:token done:^(NSDictionary *r, NSError *e) {
                 if (e != nil && [[[e userInfo] objectForKey:PTServerCodeKey] isEqualToString:@"auth"]) {
                     [[PTAccount shared] tokenRefused];

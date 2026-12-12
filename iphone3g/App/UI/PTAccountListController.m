@@ -33,6 +33,35 @@ static NSMutableDictionary *PTAccountListCounts = nil;   /* kind (as a number) -
     [PTAccountListCounts setObject:[NSNumber numberWithUnsignedInteger:n] forKey:[NSNumber numberWithInt:(int)k]];
 }
 
+static NSMutableDictionary *PTAccountListIds = nil;      /* kind (as a number) -> ids of the last first page (at most 40) */
+
+/* The ids of a page, in its order: a video's id, or a playlist's (the items that have one). */
++ (void)noteIds:(PTFeed *)feed forKind:(PTAccountListKind)k
+{
+    NSMutableArray *ids = [NSMutableArray array];
+    NSUInteger i;
+
+    for (i = 0; feed != nil && feed.items != nil && i < [feed.items count] && [ids count] < 40; i++) {
+        PTFeedItem *item = [feed.items objectAtIndex:i];
+        NSString *ident = (item.video != nil) ? item.video.videoId : ((item.playlist != nil) ? item.playlist.playlistId : nil);
+
+        if ([ident length] > 0) {
+            [ids addObject:ident];
+        }
+    }
+    if (PTAccountListIds == nil) {
+        PTAccountListIds = [[NSMutableDictionary alloc] init];
+    }
+    [PTAccountListIds setObject:ids forKey:[NSNumber numberWithInt:(int)k]];
+}
+
++ (NSArray *)lastIdsForKind:(PTAccountListKind)k
+{
+    NSArray *ids = [PTAccountListIds objectForKey:[NSNumber numberWithInt:(int)k]];
+
+    return (ids != nil) ? ids : [NSArray array];
+}
+
 /* The browse page of each list (the same as the PWA's accountList and the original's AccountListViewController). */
 + (NSString *)browseIdForKind:(PTAccountListKind)k
 {
@@ -99,12 +128,23 @@ static NSMutableDictionary *PTAccountListCounts = nil;   /* kind (as a number) -
     [[PTAPI shared] accountBrowse:[PTAccountListController browseIdForKind:kind] done:^(PTFeed *feed, NSError *error) {
         if (error == nil && feed != nil) {
             [PTAccountListController noteCount:[feed.items count] forKind:kind];
+            [PTAccountListController noteIds:feed forKind:kind];
         }
         if (finish) {
             finish(feed, error);
         }
     }];
     return nil;
+}
+
+/* The base does not load by itself: the first page is asked for when the screen appears (as Home does). A list that has rows,
+ * or is loading, keeps them. */
+- (void)viewDidAppear:(BOOL)animated
+{
+    [super viewDidAppear:animated];
+    if ([self.rows count] == 0 && !self.loadingFirst) {
+        [self reloadFromStart];
+    }
 }
 
 - (NSString *)emptyMessageForKind
