@@ -74,6 +74,14 @@ int pt_sock_poll_readable(pt_socket s, int timeout_ms);
 int pt_sock_send(pt_socket s, const void *buf, size_t len);
 int pt_sock_recv(pt_socket s, void *buf, size_t len);
 
+/* A TCP listener bound to 127.0.0.1. *port is the port to bind (0 = any); on return it holds
+ * the port that was bound. Returns PT_INVALID_SOCKET on failure. */
+pt_socket pt_sock_listen_loopback(unsigned short *port);
+
+/* accept() on a listener. The accepted socket gets TCP_NODELAY and, on Darwin, SO_NOSIGPIPE
+ * (a write to a closed peer must not raise SIGPIPE). Returns PT_INVALID_SOCKET on failure. */
+pt_socket pt_sock_accept(pt_socket listener);
+
 /* Milliseconds since an arbitrary point, for idle timers. Wraps after ~49 days; compare
  * with unsigned subtraction only. */
 uint32_t pt_now_ms(void);

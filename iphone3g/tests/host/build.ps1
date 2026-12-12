@@ -83,29 +83,36 @@ foreach ($src in (Get-ChildItem -Path $bearSrcRoot -Recurse -File -Filter '*.c')
 }
 Write-Host ("BearSSL: " + $bearObjs.Count + " objects (" + $bearCount + " rebuilt)")
 
-# 2. App/Core and the test program, with our warning flags.
-$ours = @(
-    @{ src = (Join-Path $core 'pt_sock.c') },
-    @{ src = (Join-Path $core 'pt_tls.c') },
-    @{ src = (Join-Path $core 'pt_http.c') },
-    @{ src = (Join-Path $core 'pt_json.c') },
-    @{ src = (Join-Path $core 'pt_hls.c') },
-    @{ src = (Join-Path $core 'pt_trust_anchors.c') },
-    @{ src = (Join-Path $here 'net_test.c') }
+# 2. App/Core and the test programs, with our warning flags.
+$coreSrcs = @(
+    (Join-Path $core 'pt_sock.c'),
+    (Join-Path $core 'pt_thread.c'),
+    (Join-Path $core 'pt_tls.c'),
+    (Join-Path $core 'pt_http.c'),
+    (Join-Path $core 'pt_json.c'),
+    (Join-Path $core 'pt_hls.c'),
+    (Join-Path $core 'pt_yt.c'),
+    (Join-Path $core 'pt_proxy.c'),
+    (Join-Path $core 'pt_trust_anchors.c')
 )
-$ourObjs = @()
-foreach ($item in $ours) {
-    $name = [IO.Path]::GetFileNameWithoutExtension($item.src)
+$testSrcs = @((Join-Path $here 'net_test.c'), (Join-Path $here 'video_test.c'))
+$coreObjs = @()
+$testObjs = @()
+foreach ($src in ($coreSrcs + $testSrcs)) {
+    $name = [IO.Path]::GetFileNameWithoutExtension($src)
     $o = Join-Path $obj ($name + '.o')
-    $ourObjs += $o
+    if ($coreSrcs -contains $src) { $coreObjs += $o } else { $testObjs += $o }
     Write-Host ("compiling " + $name + ".c")
-    Invoke-Clang -What $name -Arguments (@('-c', '-std=c99', '-O2', '-g0', '-Wall', '-Wextra', '-pedantic', '-Werror') + $variantDefs + $coreInc + @($item.src, '-o', $o))
+    Invoke-Clang -What $name -Arguments (@('-c', '-std=c99', '-O2', '-g0', '-Wall', '-Wextra', '-pedantic', '-Werror') + $variantDefs + $coreInc + @($src, '-o', $o))
 }
 
-# 3. Link.
+# 3. Link: one program per test file, both with the same core objects.
+$vExe = Join-Path $out ("video_test_" + $Variant + ".exe")
+$vLog = Join-Path $out ("video_test_" + $Variant + ".log")
 Write-Host ("linking " + (Split-Path -Leaf $exe))
-Invoke-Clang -What 'net_test.exe' -Arguments (@('-o', $exe) + $ourObjs + $bearObjs + @('-lws2_32', '-ladvapi32'))
-Write-Host ("built " + $exe)
+Invoke-Clang -What 'net_test.exe' -Arguments (@('-o', $exe, $testObjs[0]) + $coreObjs + $bearObjs + @('-lws2_32', '-ladvapi32'))
+Invoke-Clang -What 'video_test.exe' -Arguments (@('-o', $vExe, $testObjs[1]) + $coreObjs + $bearObjs + @('-lws2_32', '-ladvapi32'))
+Write-Host ("built " + $exe + " and " + $vExe)
 
 if ($BuildOnly) {
     exit 0
@@ -174,8 +181,16 @@ try {
     $ErrorActionPreference = 'Continue'
     & $exe @testArgs 2>&1 | Tee-Object -FilePath $log
     $code = $LASTEXITCODE
-    $ErrorActionPreference = $prev
     Write-Host ("exit code: " + $code + " (log: " + $log + ")")
+
+    # The video path: the proxy against a fake upstream (offline), then the live YouTube checks.
+    Write-Host ""
+    Write-Host ("running video_test (variant " + $Variant + ")")
+    & $vExe 2>&1 | Tee-Object -FilePath $vLog
+    $vcode = $LASTEXITCODE
+    Write-Host ("exit code: " + $vcode + " (log: " + $vLog + ")")
+    $ErrorActionPreference = $prev
+    $code = [Math]::Min(255, $code + $vcode)
 }
 finally {
     foreach ($p in $servers) {

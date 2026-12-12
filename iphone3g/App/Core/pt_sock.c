@@ -3,6 +3,8 @@
  */
 #include "pt_sock.h"
 
+#include <string.h>
+
 #ifdef _WIN32
 #  include <windows.h>
 #else
@@ -274,6 +276,70 @@ int pt_sock_recv(pt_socket s, void *buf, size_t len)
 #endif
         return -1;
     }
+}
+
+static void pt_sock_nosigpipe(pt_socket s)
+{
+    int one = 1;
+
+    (void)s;
+    (void)one;
+#ifdef SO_NOSIGPIPE
+    setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, (const char *)&one, sizeof one);
+#endif
+}
+
+pt_socket pt_sock_listen_loopback(unsigned short *port)
+{
+    struct sockaddr_in sa;
+    pt_socket s;
+    int one = 1;
+#ifdef _WIN32
+    int alen;
+#else
+    socklen_t alen;
+#endif
+
+    if (port == NULL || pt_sock_init() != 0) {
+        return PT_INVALID_SOCKET;
+    }
+    s = pt_sock_create(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == PT_INVALID_SOCKET) {
+        return PT_INVALID_SOCKET;
+    }
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof one);
+    memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sa.sin_port = htons(*port);
+    if (bind(s, (struct sockaddr *)&sa, sizeof sa) != 0 || listen(s, 8) != 0) {
+        pt_sock_close(s);
+        return PT_INVALID_SOCKET;
+    }
+    alen = (int)sizeof sa;
+    if (getsockname(s, (struct sockaddr *)&sa, &alen) != 0) {
+        pt_sock_close(s);
+        return PT_INVALID_SOCKET;
+    }
+    *port = (unsigned short)ntohs(sa.sin_port);
+    return s;
+}
+
+pt_socket pt_sock_accept(pt_socket listener)
+{
+    pt_socket s;
+    int one = 1;
+
+    if (listener == PT_INVALID_SOCKET) {
+        return PT_INVALID_SOCKET;
+    }
+    s = accept(listener, NULL, NULL);
+    if (s == PT_INVALID_SOCKET) {
+        return PT_INVALID_SOCKET;
+    }
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
+    pt_sock_nosigpipe(s);
+    return s;
 }
 
 uint32_t pt_now_ms(void)
