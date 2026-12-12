@@ -40,6 +40,7 @@ static NSArray *PTRegions(void)
     UITableView *table;
     UITextField *urlField;
     UITextField *keyField;
+    UILabel *keyStatus;          /* 設定済み / 未設定 drawn over the key field while it is empty and not being edited */
     UISegmentedControl *languageControl;
     NSMutableArray *results;      /* NSString, one per self-test step, then the verdict */
     BOOL testRunning;
@@ -67,6 +68,8 @@ static NSArray *PTRegions(void)
     [urlField release];
     keyField.delegate = nil;
     [keyField release];
+    [keyStatus release];
+    keyStatus = nil;
     [languageControl release];
     [results release];
     [super dealloc];
@@ -175,6 +178,13 @@ static NSArray *PTRegions(void)
 {
     [field resignFirstResponder];
     return YES;
+}
+
+- (void)textFieldDidBeginEditing:(UITextField *)field
+{
+    if (field == keyField) {
+        keyStatus.hidden = YES;
+    }
 }
 
 - (void)textFieldDidEndEditing:(UITextField *)field
@@ -338,6 +348,37 @@ static NSArray *PTRegions(void)
     return 44;
 }
 
+/* The access key row: the field for typing the key, with its state drawn over it (the field's own placeholder does not
+ * show on this theme). The state is never the key itself. */
+- (UITableViewCell *)keyCell
+{
+    UITableViewCell *c = [self fieldCell:PTStr(@"settings.key") field:keyField];
+
+    if (keyStatus == nil) {
+        keyStatus = [[UILabel alloc] initWithFrame:CGRectZero];
+        keyStatus.backgroundColor = [UIColor clearColor];
+        keyStatus.textAlignment = UITextAlignmentRight;
+        keyStatus.font = [UIFont systemFontOfSize:14.0];
+        keyStatus.textColor = [PTTheme secondaryText];
+        keyStatus.userInteractionEnabled = NO;
+    }
+    keyStatus.frame = keyField.frame;
+    keyStatus.autoresizingMask = keyField.autoresizingMask;
+    keyStatus.text = [self keyStatusText];
+    keyStatus.hidden = ([keyField.text length] > 0) || keyField.isFirstResponder;
+    [keyStatus removeFromSuperview];
+    [c.contentView addSubview:keyStatus];
+    return c;
+}
+
+- (NSString *)keyStatusText
+{
+    if ([[PTSettings shared] keyProvisioned]) {
+        return PTStr(@"settings.provisioned");
+    }
+    return ([[[PTSettings shared] accessKey] length] > 0) ? PTStr(@"settings.keySet") : PTStr(@"settings.keyUnset");
+}
+
 - (UITableViewCell *)plainCell:(NSString *)label value:(NSString *)value
 {
     UITableViewCell *c = [[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1
@@ -381,7 +422,7 @@ static NSArray *PTRegions(void)
                 return [self fieldCell:PTStr(@"settings.url") field:urlField];
             }
             if (ip.row == PTSetServerKey) {
-                return [self fieldCell:PTStr(@"settings.key") field:keyField];
+                return [self keyCell];
             }
             if ([self showsRemoveKey] && ip.row == 2) {
                 return [self actionCell:PTStr(@"settings.keyRemove") color:[PTTheme red]];

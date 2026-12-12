@@ -72,7 +72,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 - (void)loadCommentsTeaser;
 - (void)loadCommentAvatar;
 - (NSString *)laterTitle;
-- (void)switchToEntry:(NSDictionary *)e;
+- (void)switchToEntry:(NSDictionary *)e notify:(BOOL)notify;
 - (void)setStatus:(NSString *)text action:(PTStatusAction)action;
 - (void)updateTransport;
 - (void)placeVideo:(PTPlayer *)a;
@@ -147,6 +147,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     UILabel *autoLabel;
     PTToggle *autoToggle;
     UIView *placedVideo;         /* the movie's view while it is on this page (retained) */
+    UIView *videoArea;           /* the picture and its transport, pinned at the top of the page (retained by the view) */
 }
 
 - (id)initWithEntry:(NSDictionary *)e playlistId:(NSString *)pl
@@ -221,38 +222,43 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     head = [[UIView alloc] initWithFrame:CGRectMake(0, 0, PT_ART_W, 600)];
     head.backgroundColor = [PTTheme background];
 
+    /* the picture and the transport are not in the header: they stay on top, and the list scrolls under them (topInset) */
+    videoArea = [[UIView alloc] initWithFrame:CGRectMake(0, 0, PT_ART_W, PT_ART_H)];
+    videoArea.backgroundColor = [UIColor blackColor];
+    videoArea.clipsToBounds = YES;
+
     artwork = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, PT_ART_W, PT_ART_H)];
     artwork.backgroundColor = [PTTheme thumbPlaceholder];
     artwork.contentMode = UIViewContentModeScaleAspectFill;
     artwork.clipsToBounds = YES;
-    [head addSubview:artwork];
+    [videoArea addSubview:artwork];
 
     /* the transport, over the picture */
     playButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
     playButton.frame = CGRectMake(128, 58, 64, 64);
     [playButton addTarget:self action:@selector(playPressed) forControlEvents:UIControlEventTouchUpInside];
-    [head addSubview:playButton];
+    [videoArea addSubview:playButton];
 
     busy = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
     busy.center = CGPointMake(160, 90);
     busy.hidesWhenStopped = YES;
-    [head addSubview:busy];
+    [videoArea addSubview:busy];
 
     backButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
     backButton.frame = CGRectMake(56, 64, 52, 52);
     [backButton setImage:[PTIcon imageNamed:@"replay_10" size:36 color:[PTTheme text]] forState:UIControlStateNormal];
     [backButton addTarget:self action:@selector(backPressed) forControlEvents:UIControlEventTouchUpInside];
-    [head addSubview:backButton];
+    [videoArea addSubview:backButton];
 
     forwardButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
     forwardButton.frame = CGRectMake(212, 64, 52, 52);
     [forwardButton setImage:[PTIcon imageNamed:@"forward_10" size:36 color:[PTTheme text]] forState:UIControlStateNormal];
     [forwardButton addTarget:self action:@selector(forwardPressed) forControlEvents:UIControlEventTouchUpInside];
-    [head addSubview:forwardButton];
+    [videoArea addSubview:forwardButton];
 
     bottomStrip = [[UIView alloc] initWithFrame:CGRectMake(0, PT_ART_H - 38, PT_ART_W, 38)];
     bottomStrip.backgroundColor = dim;
-    [head addSubview:bottomStrip];
+    [videoArea addSubview:bottomStrip];
 
     timeLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, 2, 240, 14)];
     timeLabel.backgroundColor = [UIColor clearColor];
@@ -277,7 +283,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     closeButton.frame = CGRectMake(4, 4, 40, 40);
     [closeButton setImage:[PTIcon imageNamed:@"keyboard_arrow_down" size:30 color:[PTTheme text]] forState:UIControlStateNormal];
     [closeButton addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
-    [head addSubview:closeButton];
+    [videoArea addSubview:closeButton];
 
     audioBadge = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
     audioBadge.frame = CGRectMake(PT_ART_W - 118, 10, 110, 22);
@@ -287,7 +293,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     [audioBadge setTitleColor:[PTTheme text] forState:UIControlStateNormal];
     [audioBadge addTarget:self action:@selector(audioBadgeTapped) forControlEvents:UIControlEventTouchUpInside];
     audioBadge.hidden = YES;
-    [head addSubview:audioBadge];
+    [videoArea addSubview:audioBadge];
 
     /* the text below the picture */
     statusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -473,7 +479,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     if (head == nil) {
         return;
     }
-    y = PT_ART_H;
+    y = 0;                       /* the picture is above the header (see buildHead) */
 
     /* the status (an error, a retry or a settings button) */
     if ([statusLabel.text length] > 0 && !statusLabel.hidden) {
@@ -571,7 +577,8 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     /* 次の動画, with the autoplay switch */
     upNextLabel.frame = CGRectMake(12, y + 8, 180, 22);
     autoToggle.frame = CGRectMake(PT_ART_W - 12 - 51, y + 6, 51, 31);
-    autoLabel.frame = CGRectMake(PT_ART_W - 12 - 51 - 6 - 60, y + 14, 60, 16);
+    mw = ceil([autoLabel.text sizeWithFont:autoLabel.font].width);
+    autoLabel.frame = CGRectMake(PT_ART_W - 12 - 51 - 8 - mw, y + 14, mw, 16);
     y += 44;
 
     head.frame = CGRectMake(0, 0, PT_ART_W, y);
@@ -599,7 +606,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     subsLabel.text = channelSubs;
     [likeButton setTitle:likeText forState:UIControlStateNormal];
     upNextLabel.text = PTStr(@"watch.upNext");
-    autoLabel.text = PTStr(@"watch.autoplay");
+    autoLabel.text = PTStr(@"watch.autoplayToggle");
     commentsTitle.text = PTStr(@"watch.comments");
     [self refreshLaterButton];
     [self refreshSubscribe];
@@ -646,28 +653,62 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 
 - (void)viewDidLoad
 {
-    BOOL needPlay;
-
     [super viewDidLoad];
     [self buildHead];
     self.table.tableHeaderView = head;
+    /* the picture is pinned above the list: the list starts below it (topInset), so its header scrolls under the picture */
+    [self.view addSubview:videoArea];
+    [self applyInsets];
+    [self.table setContentOffset:CGPointMake(0, -PT_ART_H) animated:NO];
     [self refreshLabels];
     [self loadArtwork];
     [self loadChannelAvatar];
-
-    /* A page pushed by the app's own root (the tabs are swapped by hand, there is no UIKit containment on iOS 4) gets
-     * no viewWillAppear: on the device (2026-12-12) its only callback was viewDidLoad, and back was a dealloc with no
-     * viewDidDisappear. So the page counts as on screen from here, and dealloc hands its video back. */
-    pageOnScreen = YES;
-    [[PTPlayer shared] watchPageShowing:videoId];     /* before playEntry: the video may start at once */
-    needPlay = ![videoId isEqualToString:[PTPlayer shared].videoId];
-    if (needPlay && [videoId length] > 0) {
-        [[PTNowPlaying shared] playEntry:entry];
-    }
     [self updateTransport];
     if ([self.rows count] == 0 && !self.loadingFirst) {
         [self reloadFromStart];
     }
+}
+
+/* The list starts below the picture. PTFeedController keeps this inset (and the mini player's bottom inset). */
+- (CGFloat)topInset
+{
+    return PT_ART_H;
+}
+
+/* The root says whether this page is on screen: the top of the selected tab. On: the mini player is hidden, the video
+ * is wanted for this page, and the page's video starts when nothing plays it yet. Off (a screen pushed on top, another
+ * tab, the app in the background): the video goes to audio at its position, and the mini player shows it. Pushed pages
+ * get no UIKit appearance callbacks on the 3G, so this is the only switch for the video. */
+- (void)setOnScreen:(BOOL)on
+{
+    if (on == pageOnScreen) {
+        return;
+    }
+    pageOnScreen = on;
+    if (on) {
+        if (!visibleCounted) {
+            visibleCounted = YES;
+            [PTMiniPlayer watchPageAppeared];
+        }
+        [[PTPlayer shared] watchPageShowing:videoId];     /* before playEntry: the video may start at once */
+        if ([videoId length] > 0 && ![videoId isEqualToString:[PTPlayer shared].videoId]) {
+            [[PTNowPlaying shared] playEntry:entry];
+        }
+        [self updateTransport];
+    } else {
+        [[PTPlayer shared] watchPageHidden:videoId];      /* the video goes back to audio when its page is gone */
+        if (visibleCounted) {
+            visibleCounted = NO;
+            [PTMiniPlayer watchPageDisappeared];
+        }
+    }
+}
+
+/* Another video for a page that is already in the stack (PTRouter reuses the page). The video plays when the page is on
+ * screen: switchToEntry notifies the player then, and the caller starts the entry when the page is already on top. */
+- (void)reuseForEntry:(NSDictionary *)e
+{
+    [self switchToEntry:e notify:pageOnScreen];
 }
 
 /* Cancels the image and comment requests and drops their tokens. Every ivar is set to nil, so calling this twice (from
@@ -771,6 +812,9 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     fullscreenButton = nil;
     [placedVideo release];
     placedVideo = nil;
+    [videoArea removeFromSuperview];
+    [videoArea release];
+    videoArea = nil;
     [head release];
     head = nil;
 }
@@ -781,33 +825,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     [self releaseViews];
 }
 
-- (void)viewWillAppear:(BOOL)animated
-{
-    [super viewWillAppear:animated];
-    pageOnScreen = YES;
-    [[PTPlayer shared] watchPageShowing:videoId];
-}
 
-- (void)viewDidAppear:(BOOL)animated
-{
-    [super viewDidAppear:animated];
-    if (!visibleCounted) {
-        visibleCounted = YES;
-        [PTMiniPlayer watchPageAppeared];
-    }
-}
-
-- (void)viewDidDisappear:(BOOL)animated
-{
-    [super viewDidDisappear:animated];
-    NSLog(@"PTVIDEO watch view did disappear %@ (animated %d)", videoId, (int)animated);
-    pageOnScreen = NO;
-    [[PTPlayer shared] watchPageHidden:videoId];      /* the video goes back to audio when its page is gone */
-    if (visibleCounted) {
-        visibleCounted = NO;
-        [PTMiniPlayer watchPageDisappeared];
-    }
-}
 
 /* ---- data ---- */
 
@@ -902,13 +920,24 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     if ([[[PTNowPlaying shared] current] pt_string:@"id"] != nil
         && [[[[PTNowPlaying shared] current] pt_string:@"id"] isEqualToString:videoId]) {
         PTFeed *rel = [PTFeed feedWithDictionary:[info pt_dict:@"related"]];
-        [[PTNowPlaying shared] setUpNext:[rel allVideos]];
+        NSArray *next = [rel allVideos];
+        NSDictionary *autoNext = [info pt_dict:@"autoplay"];
+        if ([next count] == 0 && autoNext != nil) {
+            /* no related list (a Short has none): the server's autoplay candidate is the next video */
+            next = [NSArray arrayWithObject:[PTVideo videoWithDictionary:autoNext]];
+        }
+        [[PTNowPlaying shared] setUpNext:next];
     }
     /* a video opened from a link had no title in its history entry: the entry is updated (its position is kept) */
     if ([videoId length] > 0 && [titleText length] > 0) {
-        [[PTLibrary shared] recordPlayback:[PTNowPlaying entryForVideoId:videoId title:titleText channel:channelName
-                                                               channelId:channelId thumb:[entry pt_string:@"thumb"]
-                                                                duration:[entry pt_string:@"duration"]]];
+        NSMutableDictionary *he = [NSMutableDictionary dictionaryWithDictionary:
+                                   [PTNowPlaying entryForVideoId:videoId title:titleText channel:channelName
+                                                       channelId:channelId thumb:[entry pt_string:@"thumb"]
+                                                        duration:[entry pt_string:@"duration"]]];
+        if ([channelAvatar length] > 0) {
+            [he setObject:channelAvatar forKey:@"avatar"];     /* the history shows the channel's avatar */
+        }
+        [[PTLibrary shared] recordPlayback:he];
     }
 
     /* the comments: the card's count, and its first comment (one page, asked for once per video) */
@@ -1041,7 +1070,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 }
 
 /* Switches this page to another video (a related one, or the next one that autoplay started). */
-- (void)switchToEntry:(NSDictionary *)e
+- (void)switchToEntry:(NSDictionary *)e notify:(BOOL)notify
 {
     [entry release];
     entry = [e retain];
@@ -1080,7 +1109,9 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     [self loadArtwork];
     [self loadChannelAvatar];
     [self scrollToTop];
-    [[PTPlayer shared] watchPageShowing:videoId];
+    if (notify) {
+        [[PTPlayer shared] watchPageShowing:videoId];   /* the page is on screen: its video is the one wanted now */
+    }
     [self updateTransport];
     [self reloadFromStart];
 }
@@ -1090,8 +1121,8 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     NSDictionary *cur = [[PTNowPlaying shared] current];
     NSString *cid = [cur pt_string:@"id"];
 
-    if (cid != nil && ![cid isEqualToString:videoId] && self.isViewLoaded && self.view.window != nil) {
-        [self switchToEntry:cur];
+    if (cid != nil && ![cid isEqualToString:videoId] && pageOnScreen) {
+        [self switchToEntry:cur notify:YES];
     } else if (cid != nil && [cid isEqualToString:videoId]) {
         [self updateTransport];
     }
@@ -1202,7 +1233,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     UIView *v = [a videoView];
     BOOL video = (v != nil) && [self isMine];
 
-    if (head == nil) {
+    if (videoArea == nil) {
         return;
     }
     if (placedVideo != nil && placedVideo != v) {
@@ -1213,7 +1244,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     if (video && placedVideo == nil) {
         v.frame = CGRectMake(0, 0, PT_ART_W, PT_ART_H);
         v.autoresizingMask = UIViewAutoresizingNone;
-        [head insertSubview:v atIndex:1];
+        [videoArea insertSubview:v atIndex:1];
         placedVideo = [v retain];
     }
     artwork.hidden = video;

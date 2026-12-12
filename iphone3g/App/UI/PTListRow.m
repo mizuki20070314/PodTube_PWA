@@ -150,6 +150,7 @@ static CGFloat PTCommentHeight(NSString *text)
     r.thumbURL = [e pt_string:@"thumb"];
     r.badge = [e pt_string:@"duration"];
     r.channelId = [e pt_string:@"channelId"];
+    r.avatarURL = [e pt_string:@"avatar"];         /* entries recorded before this had none: no avatar then */
     r.progress = 0;
     {
         double pos = [e pt_double:@"pos"];
@@ -214,6 +215,7 @@ static CGFloat PTCommentHeight(NSString *text)
     [e setObject:(channelId != nil ? channelId : @"") forKey:@"channelId"];
     [e setObject:(thumbURL != nil ? thumbURL : @"") forKey:@"thumb"];
     [e setObject:(badge != nil ? badge : @"") forKey:@"duration"];
+    [e setObject:(avatarURL != nil ? avatarURL : @"") forKey:@"avatar"];     /* the channel's avatar, kept in the history */
     if (entry != nil) {
         double dur = [entry pt_double:@"dur"];
         if (dur > 0) {

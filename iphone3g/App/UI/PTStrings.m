@@ -56,6 +56,7 @@ static const char *const PTStringTable[][3] = {
     { "watch.less", "一部を表示", "Less" },
     { "watch.related", "関連動画", "Related videos" },
     { "watch.autoplay", "次の動画を自動再生", "Autoplay next video" },
+    { "watch.autoplayToggle", "自動再生", "Autoplay" },
     { "watch.audioOnly", "音声のみ", "Audio only" },
     { "watch.fullscreen", "全画面", "Full screen" },
     { "watch.later", "後で見る", "Watch later" },

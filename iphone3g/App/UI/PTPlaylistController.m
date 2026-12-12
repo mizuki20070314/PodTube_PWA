@@ -4,6 +4,7 @@
 #import "PTPlaylistController.h"
 
 #import "../Services/PTAPI.h"
+#import "../Services/PTErrors.h"
 #import "../Services/PTJSON.h"
 #import "../Services/PTModels.h"
 #import "../Services/PTNet.h"
@@ -143,6 +144,16 @@
             }
             return;
         }
+        if (info == nil) {
+            /* a successful answer that is not an object: a retry, not an empty page */
+            NSLog(@"PTPLAYLIST %@: the answer is not an object", pid);
+            if (done) {
+                done(nil, PTMakeError(PTErrorProtocol, @"the playlist answered with no data"));
+            }
+            return;
+        }
+        NSLog(@"PTPLAYLIST %@: title %lu, first page items %lu", pid, (unsigned long)[[info pt_string:@"title"] length],
+              (unsigned long)[[[info pt_dict:@"firstPage"] pt_array:@"items"] count]);
         t = [info pt_string:@"title"];
         if ([t length] > 0) {
             [blockSelf->titleText release];

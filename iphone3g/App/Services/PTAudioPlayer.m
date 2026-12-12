@@ -16,6 +16,7 @@
 #import "PTAudioPlayer.h"
 
 #import <AudioToolbox/AudioToolbox.h>
+#import <UIKit/UIKit.h>
 #import <string.h>
 
 #import "Core/pt_hls.h"
@@ -37,6 +38,7 @@
 #define PT_AUDIO_SEGMENT_RETRIES 2u
 #define PT_AUDIO_TIMEOUT 30.0
 #define PT_AUDIO_TICK 0.5
+#define PT_AUDIO_START_RETRIES 20u      /* AudioQueueStart attempts (half a second apart) before the audio fails */
 
 NSString *const PTAudioPlayerStateChangedNotification = @"PTAudioPlayerStateChanged";
 NSString *const PTAudioPlayerTimeNotification = @"PTAudioPlayerTime";
@@ -207,6 +209,7 @@ static id PTSegmentTask(PTNetSession *session, NSString *url, NSError **error)
 - (void)startTimer;
 - (void)stopTimer;
 - (void)ensureAudioSession;
+- (OSStatus)startOutput;
 @end
 
 static void PTStreamPropertyProc(void *client, AudioFileStreamID stream, AudioFileStreamPropertyID pid,
@@ -282,6 +285,7 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
     NSTimeInterval segmentOrigin;   /* start time of that segment */
     BOOL ioFailed;                  /* set by a callback; acted on by pump */
     BOOL pumpScheduled;
+    unsigned int startRetries;      /* AudioQueueStart attempts that failed in a row (see pump) */
 
     /* decoder and output */
     AudioFileStreamID stream;
@@ -375,11 +379,13 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
     clockBase = 0;
     wantPlaying = YES;
     interruptedWhilePlaying = NO;
+    startRetries = 0;
     [self ensureAudioSession];
     [self startTimer];
     [self setState:PTAudioStateLoading];
     gen = generation;
-    NSLog(@"PTAUDIO load start");
+    NSLog(@"PTAUDIO load start (%@)", ([[UIApplication sharedApplication] applicationState] == UIApplicationStateActive)
+          ? @"active" : @"background");
     [[PTAPI shared] playVideoId:videoId done:^(NSDictionary *info, NSError *err) {
         if (gen == generation && err == nil && info != nil) {
             [playInfo release];
@@ -413,7 +419,7 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
     }
     wantPlaying = YES;
     if (started && queue != NULL) {
-        if (AudioQueueStart(queue, NULL) != noErr) {
+        if ([self startOutput] != noErr) {
             [self failWithError:PTMakeError(PTErrorPlayback, @"the audio output did not restart")];
             return;
         }
@@ -972,10 +978,19 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
     busy = [self busyCount];
     if (queue != NULL && !started && wantPlaying
         && (busy >= 2 || (parseEnded && [self pendingPacketCount] == 0 && busy > 0))) {
-        if (AudioQueueStart(queue, NULL) != noErr) {
+        if ([self startOutput] != noErr) {
+            if (startRetries < PT_AUDIO_START_RETRIES) {
+                /* the output can refuse for a moment (the movie has just given the audio session up, or the app has just
+                 * gone to the background): ask again in half a second, the background task keeps the app running */
+                startRetries++;
+                pumpScheduled = YES;
+                [self performSelector:@selector(pumpDeferred) withObject:nil afterDelay:0.5];
+                return;
+            }
             [self failWithError:PTMakeError(PTErrorPlayback, @"the audio output did not start")];
             return;
         }
+        startRetries = 0;
         started = YES;
         [self clockStart];
         [self setState:PTAudioStatePlaying];
@@ -1266,6 +1281,25 @@ static void PTRouteChangeProc(void *client, AudioSessionPropertyID property, UIn
     if (st != noErr) {
         NSLog(@"PTAUDIO AudioSessionSetActive %ld", (long)st);
     }
+}
+
+/* Starts the output queue. The audio session is made active again first when the app is not in the foreground (it can
+ * have been given away while the movie played). The result is logged with the app state, so a start in the background
+ * can be read from the log. */
+- (OSStatus)startOutput
+{
+    OSStatus st;
+    BOOL active = ([[UIApplication sharedApplication] applicationState] == UIApplicationStateActive);
+
+    if (!active) {
+        AudioSessionSetActive(YES);
+    }
+    st = AudioQueueStart(queue, NULL);
+    if (st != noErr || !active) {
+        NSLog(@"PTAUDIO AudioQueueStart %ld (%@, attempt %u)", (long)st, active ? @"active" : @"background",
+              startRetries + 1);
+    }
+    return st;
 }
 
 - (void)interruption:(UInt32)interruptionState

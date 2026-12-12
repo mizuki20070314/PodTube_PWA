@@ -24,6 +24,10 @@
 - (UINavigationController *)selectedNavigation;
 - (UIViewController *)topController;
 
+/* A tap on a tab: another tab is selected; the selected tab is popped to its root and scrolled to the top. animated is
+ * NO for the debug control (its screenshots are taken at once). */
+- (void)tabTapped:(NSUInteger)index animated:(BOOL)animated;
+
 /* Pushes the search screen, or the settings, on the selected tab (the top bar's icons do this). */
 - (void)openSearch;
 - (void)openSettings;

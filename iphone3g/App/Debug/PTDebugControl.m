@@ -279,7 +279,8 @@
     } else if ([cmd isEqualToString:@"tab"] && [w count] > 1) {
         NSInteger n = [[w objectAtIndex:1] integerValue];
         if (n >= 0 && n < 4) {
-            [PTRootController shared].selectedIndex = (NSUInteger)n;
+            /* the same as a tap on the tab: the selected tab goes back to its top (animation off, for the screenshots) */
+            [[PTRootController shared] tabTapped:(NSUInteger)n animated:NO];
         }
     } else if ([cmd isEqualToString:@"open"] && [w count] > 1) {
         NSString *kind = [w objectAtIndex:1];

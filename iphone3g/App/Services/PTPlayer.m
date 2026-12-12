@@ -43,6 +43,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 - (void)tick:(NSTimer *)t;
 - (void)beginBackgroundTask;
 - (void)endBackgroundTask;
+- (void)leaveForeground:(NSString *)why;
 - (void)postState;
 - (void)postTime;
 - (void)postFinished;
@@ -71,6 +72,8 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     unsigned int proxyBaseline;  /* the proxy's request count when the movie was made */
     double streamDuration;       /* the duration from the player response */
     UIBackgroundTaskIdentifier bgTask;
+    double lastGoodTime;         /* the last movie time that was a usable position, in seconds */
+    NSTimeInterval lastGoodAt;   /* when lastGoodTime was read (wall clock); 0 when it is the start position */
 }
 
 + (PTPlayer *)shared
@@ -97,10 +100,12 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
                  object:nil];
         [nc addObserver:self selector:@selector(audioTimeChanged:) name:PTAudioPlayerTimeNotification object:nil];
         [nc addObserver:self selector:@selector(audioFinished:) name:PTAudioPlayerDidFinishNotification object:nil];
+        [nc addObserver:self selector:@selector(appWillResignActive:)
+                   name:UIApplicationWillResignActiveNotification object:nil];
         [nc addObserver:self selector:@selector(appDidEnterBackground:)
                    name:UIApplicationDidEnterBackgroundNotification object:nil];
-        [nc addObserver:self selector:@selector(appWillEnterForeground:)
-                   name:UIApplicationWillEnterForegroundNotification object:nil];
+        [nc addObserver:self selector:@selector(appDidBecomeActive:)
+                   name:UIApplicationDidBecomeActiveNotification object:nil];
     }
     return self;
 }
@@ -180,9 +185,38 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     return (mode == PTPlayerModeVideo && movie != nil) ? [movie view] : nil;
 }
 
+/* The position of the video, in seconds. The movie's own clock is not always usable: on 2026-12-12 a handoff logged
+ * -192.4 s for a 213 s video (currentTime - duration), and the audio then started at 0. A reading that is NaN, negative
+ * or past the end is replaced by the last usable one, moved on by the wall clock while the video plays, and the result
+ * is clamped to [0, duration]. */
 - (NSTimeInterval)videoPosition
 {
-    return (movie != nil) ? [movie currentTime] : pendingSeek;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    NSTimeInterval t;
+    double d;
+
+    if (movie == nil) {
+        return pendingSeek;
+    }
+    t = [movie currentTime];
+    d = [movie duration];
+    if (t == t && t >= 0 && t < 1.0e9) {          /* t == t is false for NaN */
+        if (d > 0 && t > d) {
+            t = d;
+        }
+        lastGoodTime = t;
+        lastGoodAt = now;
+        return t;
+    }
+    if (lastGoodAt > 0 && videoState == PTAudioStatePlaying) {
+        t = lastGoodTime + (now - lastGoodAt);
+    } else {
+        t = lastGoodTime;
+    }
+    if (d > 0 && t > d) {
+        t = d;
+    }
+    return (t >= 0) ? t : 0;
 }
 
 /* ---- commands ---- */
@@ -203,6 +237,8 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     pendingSeek = 0;
     pauseWhenStarted = NO;
     streamDuration = 0;
+    lastGoodTime = 0;
+    lastGoodAt = 0;
     if ([self wantsVideoFor:vid]) {
         [self startVideoAt:0 keepPaused:NO];
     } else {
@@ -352,6 +388,8 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     started = NO;
     pauseWhenStarted = paused;
     pendingSeek = (t >= PT_RESUME_MIN) ? t : 0;
+    lastGoodTime = pendingSeek;
+    lastGoodAt = 0;
     videoState = PTAudioStateLoading;
     stalledSince = 0;
     videoStartedAt = [NSDate timeIntervalSinceReferenceDate];
@@ -517,7 +555,14 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 {
     BOOL wasPaused = (mode == PTPlayerModeVideo && videoState == PTAudioStatePaused);
 
-    NSLog(@"PTVIDEO to audio at %.1f s (%@): %@", t, (mode == PTPlayerModeVideo) ? @"video" : @"audio", why);
+    /* a position that is not a number starts the audio from the beginning (the next line handles negative ones) */
+    if (!(t == t)) {
+        t = 0;
+    }
+    NSLog(@"PTVIDEO to audio at %.1f s (%@; movie %.1f of %.1f s, state %d, background %d, task time %.0f s): %@", t,
+          (mode == PTPlayerModeVideo) ? @"video" : @"audio", (movie != nil) ? [movie currentTime] : 0.0,
+          (movie != nil) ? [movie duration] : 0.0, (int)videoState, (int)inBackground,
+          inBackground ? [[UIApplication sharedApplication] backgroundTimeRemaining] : -1.0, why);
     [self teardownMovie];
     [lastFallback release];
     lastFallback = [why copy];
@@ -565,7 +610,8 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     } else {
         s = started ? PTAudioStateBuffering : PTAudioStateLoading;
     }
-    if (s != videoState && videoState != PTAudioStateFinished) {
+    /* a movie that reports playing again after its end (it went on, or the end came early) leaves Finished */
+    if (s != videoState && (videoState != PTAudioStateFinished || s == PTAudioStatePlaying)) {
         videoState = s;
         [self postState];
     }
@@ -581,7 +627,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
                          reason:(started ? @"movie error" : @"movie start error")];
         return;
     }
-    NSLog(@"PTVIDEO ended %@", videoId);
+    NSLog(@"PTVIDEO ended %@ at %.1f of %.1f s", videoId, [p currentTime], [p duration]);
     videoState = PTAudioStateFinished;
     [self postState];
     [self postFinished];
@@ -612,6 +658,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
         return;
     }
     [self postTime];
+    (void)[self videoPosition];      /* keeps the last usable position fresh (see videoPosition) */
     if (started) {
         if ([p requestCount] > proxyBaseline && [p lastStatus] >= 400) {
             [self fallbackToAudioAt:[self videoPosition] reason:[NSString stringWithFormat:@"proxy %d", [p lastStatus]]];
@@ -674,19 +721,44 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 
 /* ---- the app's life cycle ---- */
 
+/* The app leaves the foreground. On iOS 4 the system pauses a movie with a picture between this notification and the
+ * background one, and a video cannot play in the background at all. So the video's state is read here, before that
+ * pause, and the video hands over to the audio now: the audio starts while the app is still running, under a background
+ * task, and UIBackgroundModes audio keeps the app alive once the audio output runs (see PTAudioPlayer). */
+- (void)appWillResignActive:(NSNotification *)note
+{
+    [self leaveForeground:@"resign active"];
+}
+
 - (void)appDidEnterBackground:(NSNotification *)note
 {
-    inBackground = YES;
+    [self leaveForeground:@"background"];
+}
+
+- (void)leaveForeground:(NSString *)why
+{
+    if (!inBackground) {
+        inBackground = YES;
+        resumeOnForeground = (mode == PTPlayerModeVideo
+                              && (videoState == PTAudioStatePlaying || videoState == PTAudioStateBuffering
+                                  || videoState == PTAudioStateLoading));
+        NSLog(@"PTVIDEO leaving the foreground (%@): mode %d, video state %d, resume on foreground %d", why,
+              (int)mode, (int)videoState, (int)resumeOnForeground);
+    }
     if (mode == PTPlayerModeVideo) {
-        resumeOnForeground = (videoState == PTAudioStatePlaying || videoState == PTAudioStateBuffering);
-        /* the movie stops with the app; the audio carries on (UIBackgroundModes audio). Not verified on the device. */
-        [self fallbackToAudioAt:[self videoPosition] reason:@"background"];
+        [self beginBackgroundTask];
+        [self fallbackToAudioAt:[self videoPosition] reason:why];
+    } else if (mode == PTPlayerModeAudio && [[PTAudioPlayer shared] state] == PTAudioStateLoading) {
+        [self beginBackgroundTask];      /* the audio is still loading: it must get to its first sound */
     }
 }
 
-- (void)appWillEnterForeground:(NSNotification *)note
+/* Back in the foreground: the video goes back to the picture at the audio's position, if it was playing when the app
+ * left and its watch page is still on screen. */
+- (void)appDidBecomeActive:(NSNotification *)note
 {
     inBackground = NO;
+    NSLog(@"PTVIDEO active again (resume %d, mode %d)", (int)resumeOnForeground, (int)mode);
     if (resumeOnForeground) {
         resumeOnForeground = NO;
         if (mode == PTPlayerModeAudio && [videoId length] > 0 && [self wantsVideoFor:videoId]) {
@@ -701,8 +773,11 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
         return;
     }
     bgTask = [[UIApplication sharedApplication] beginBackgroundTaskWithExpirationHandler:^{
+        NSLog(@"PTVIDEO background task expired");
         [self endBackgroundTask];
     }];
+    NSLog(@"PTVIDEO background task %@ (time left %.0f s)", (bgTask == UIBackgroundTaskInvalid) ? @"refused" : @"begun",
+          [[UIApplication sharedApplication] backgroundTimeRemaining]);
 }
 
 - (void)endBackgroundTask

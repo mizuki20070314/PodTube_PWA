@@ -84,6 +84,16 @@ static BOOL PTImageIsDirect(NSString *canonical)
     return [canonical hasPrefix:@"https://i.ytimg.com/"] || [canonical hasPrefix:@"https://i9.ytimg.com/"];
 }
 
+/* The request URL of a direct image: plain HTTP. The same bytes answer 200 on http (checked 2026-12-12, no redirect), and
+ * a TLS handshake costs the ARM11 about a second per connection. The cache key stays the https URL. */
+static NSString *PTFetchURLForCanonical(NSString *canonical)
+{
+    if (PTImageIsDirect(canonical)) {
+        return [@"http://" stringByAppendingString:[canonical substringFromIndex:[@"https://" length]]];
+    }
+    return canonical;
+}
+
 static unsigned long long PTHash64(NSString *text)
 {
     NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
@@ -412,7 +422,7 @@ static id PTImageTask(PTNetSession *session, NSString *fetchURL, NSString *diskP
 
     {
         NSString *fetchURL = PTImageIsDirect(canonical)
-            ? canonical
+            ? PTFetchURLForCanonical(canonical)
             : [[[PTSettings shared] serverURL] stringByAppendingFormat:@"img?u=%@", PTURLEncodeComponent(canonical)];
         NSString *path = [diskDir stringByAppendingPathComponent:[NSString stringWithFormat:@"%016llx.img",
                                                                   PTHash64(canonical)]];

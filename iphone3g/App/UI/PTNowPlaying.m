@@ -41,7 +41,9 @@ static NSString *const PTAutoplayDefaultsKey = @"PTAutoplayNext";
 
 + (void)setAutoplayEnabled:(BOOL)on
 {
+    /* flushed now: the choice is kept even if the app is killed later (the default is ON until the switch is used) */
     [[NSUserDefaults standardUserDefaults] setBool:on forKey:PTAutoplayDefaultsKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
 + (NSDictionary *)entryForVideoId:(NSString *)videoId title:(NSString *)title channel:(NSString *)channel
@@ -171,8 +173,11 @@ static NSString *const PTAutoplayDefaultsKey = @"PTAutoplayNext";
         next = [self videoAfter:cur inList:upNext fallbackFirst:YES];
     }
     if (next == nil) {
+        NSLog(@"PTAUTO no next video after %@ (queue %lu, up next %lu)", cur, (unsigned long)[queue count],
+              (unsigned long)[upNext count]);
         return;
     }
+    NSLog(@"PTAUTO next video %@ after %@", next.videoId, cur);
     [self playEntry:[PTNowPlaying entryForVideoId:next.videoId title:next.title channel:next.channelName
                                         channelId:next.channelId thumb:next.thumbnail duration:next.duration]];
 }

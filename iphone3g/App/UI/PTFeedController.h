@@ -43,6 +43,10 @@
 - (void)reloadRows;
 
 - (void)scrollToTop;
+/* The table's top inset: the pull header while refreshing, by default. A subclass that pins a view above the list
+ * (the watch page's picture) returns that view's height, and the list scrolls under it. applyInsets sets the insets. */
+- (CGFloat)topInset;
+- (void)applyInsets;
 
 /* Subclass hooks. */
 

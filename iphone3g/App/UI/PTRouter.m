@@ -4,6 +4,8 @@
 #import "PTRouter.h"
 
 #import "PTChannelController.h"
+#import "../Services/PTJSON.h"
+#import "../Services/PTPlayer.h"
 #import "PTNowPlaying.h"
 #import "PTPlaylistController.h"
 #import "PTWatchController.h"
@@ -22,14 +24,38 @@
     [vc release];
 }
 
+/* A watch page for the entry. A watch page that is already in the same stack is reused instead of stacked again: its
+ * fields change, and the stack is popped to it (its video starts when the page is on screen). */
 + (void)openWatchEntry:(NSDictionary *)entry playlistId:(NSString *)playlistId from:(UIViewController *)from
 {
-    PTWatchController *vc = [[PTWatchController alloc] initWithEntry:entry playlistId:playlistId];
-    vc.hidesBottomBarWhenPushed = YES;
     UINavigationController *nav = from.navigationController;
-    if (nav != nil) {
-        [nav pushViewController:vc animated:YES];
+    PTWatchController *vc;
+    NSUInteger i;
+
+    if (nav == nil) {
+        return;
     }
+    for (i = [nav.viewControllers count]; i > 0; i--) {
+        UIViewController *old = [nav.viewControllers objectAtIndex:i - 1];
+
+        if (![old isKindOfClass:[PTWatchController class]]) {
+            continue;
+        }
+        vc = (PTWatchController *)old;
+        [vc reuseForEntry:entry];
+        if (vc == [nav.viewControllers lastObject]) {
+            /* already on top, so it is on screen: its video starts here, unless it is the video that plays */
+            if (![[entry pt_string:@"id"] isEqualToString:[PTPlayer shared].videoId]) {
+                [[PTNowPlaying shared] playEntry:entry];
+            }
+        } else {
+            [nav popToViewController:vc animated:YES];
+        }
+        return;
+    }
+    vc = [[PTWatchController alloc] initWithEntry:entry playlistId:playlistId];
+    vc.hidesBottomBarWhenPushed = YES;
+    [nav pushViewController:vc animated:YES];
     [vc release];
 }
 

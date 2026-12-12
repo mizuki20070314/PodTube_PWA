@@ -5,6 +5,7 @@
 
 #import "../Library/PTLibrary.h"
 #import "../Services/PTAPI.h"
+#import "../Services/PTErrors.h"
 #import "../Services/PTImageCache.h"
 #import "../Services/PTJSON.h"
 #import "../Services/PTModels.h"
@@ -44,6 +45,7 @@ static BOOL PTTitleMatches(NSString *title, NSString *a, NSString *b)
     NSInteger segment;
     PTNetToken *avatarToken;
     PTNetToken *chainedToken;
+    PTFeed *homeFeed;            /* the channel's home tab (firstPage), kept for the 動画 tab when that one is empty */
 
     UIView *head;
     UIImageView *avatarView;
@@ -84,6 +86,7 @@ static BOOL PTTitleMatches(NSString *title, NSString *a, NSString *b)
     [countText release];
     [videosParams release];
     [playlistsParams release];
+    [homeFeed release];
     [head release];
     [super dealloc];
 }
@@ -241,25 +244,45 @@ static BOOL PTTitleMatches(NSString *title, NSString *a, NSString *b)
 
     return [[PTAPI shared] channelId:cid done:^(NSDictionary *info, NSError *error) {
         NSString *params;
+        PTFeed *home;
+
         if (error != nil) {
             if (done) {
                 done(nil, error);
             }
             return;
         }
+        if (info == nil) {
+            /* a successful answer that is not an object: a retry, not an empty page */
+            NSLog(@"PTCHANNEL %@: the answer is not an object", cid);
+            if (done) {
+                done(nil, PTMakeError(PTErrorProtocol, @"the channel answered with no data"));
+            }
+            return;
+        }
+        NSLog(@"PTCHANNEL %@: name %lu, tabs %lu, segment %ld", cid, (unsigned long)[[info pt_string:@"name"] length],
+              (unsigned long)[[info pt_array:@"tabs"] count], (long)blockSelf->segment);
         [blockSelf applyChannelInfo:info];
+        /* the home tab (its sections and videos) is the first page; the 動画 and 再生リスト tabs come from channeltab */
+        home = [PTFeed feedWithDictionary:[info pt_dict:@"firstPage"]];
+        [blockSelf->homeFeed release];
+        blockSelf->homeFeed = [home retain];
         params = [blockSelf paramsForSegment];
         if (params != nil) {
             [blockSelf->chainedToken cancel];
             [blockSelf->chainedToken release];
             blockSelf->chainedToken = [[[PTAPI shared] channelTab:cid params:params done:^(PTFeed *feed, NSError *err) {
+                /* a channel without regular videos has an empty 動画 tab: its home page is shown instead */
+                if (err == nil && [feed.items count] == 0 && blockSelf->segment == 0 && blockSelf->homeFeed != nil) {
+                    feed = blockSelf->homeFeed;
+                }
                 if (done) {
                     done(feed, err);
                 }
             }] retain];
         } else if (blockSelf->segment == 0) {
             if (done) {
-                done([PTFeed feedWithDictionary:[info pt_dict:@"firstPage"]], nil);
+                done(home, nil);
             }
         } else {
             if (done) {

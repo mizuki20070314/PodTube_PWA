@@ -182,6 +182,9 @@ NSString *const PTLibraryChangedNotification = @"PTLibraryChanged";
         if ([e objectForKey:@"dur"] == nil && [prev objectForKey:@"dur"] != nil) {
             [e setObject:[prev objectForKey:@"dur"] forKey:@"dur"];
         }
+        if ([[e objectForKey:@"avatar"] length] == 0 && [[prev objectForKey:@"avatar"] length] > 0) {
+            [e setObject:[prev objectForKey:@"avatar"] forKey:@"avatar"];
+        }
         [history removeObjectAtIndex:(NSUInteger)old];
     }
     [e setObject:[NSNumber numberWithDouble:[[NSDate date] timeIntervalSince1970]] forKey:@"at"];

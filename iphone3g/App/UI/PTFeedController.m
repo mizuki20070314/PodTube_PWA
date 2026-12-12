@@ -208,13 +208,18 @@
     messageButton = nil;
 }
 
+- (CGFloat)topInset
+{
+    return refreshing ? PT_PULL_HEADER_HEIGHT : 0;
+}
+
 - (void)applyInsets
 {
     CGFloat top, bottom;
     if (table == nil) {
         return;
     }
-    top = refreshing ? PT_PULL_HEADER_HEIGHT : 0;
+    top = [self topInset];
     bottom = PTMiniPlayerInset();
     table.contentInset = UIEdgeInsetsMake(top, 0, bottom, 0);
     table.scrollIndicatorInsets = UIEdgeInsetsMake(top, 0, bottom, 0);

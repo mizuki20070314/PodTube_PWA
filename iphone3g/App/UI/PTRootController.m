@@ -30,6 +30,8 @@ static PTRootController *PTRootInstance = nil;
 - (void)layoutChromeFor:(UIViewController *)top animated:(BOOL)animated;
 - (void)miniPlayerTapped:(NSNotification *)note;
 - (void)languageChanged:(NSNotification *)note;
+- (PTWatchController *)watchOnTop;
+- (void)setWatchOnScreen:(PTWatchController *)w;
 @end
 
 @implementation PTRootController {
@@ -38,6 +40,7 @@ static PTRootController *PTRootInstance = nil;
     BOOL appeared;
     PTTopBar *topBar;
     PTTabBar *tabBar;
+    PTWatchController *watchOnScreen;   /* retained: the watch page on screen (the top of the selected tab), or nil */
 }
 
 + (PTRootController *)shared
@@ -75,6 +78,8 @@ static PTRootController *PTRootInstance = nil;
     for (i = 0; i < [navs count]; i++) {
         ((UINavigationController *)[navs objectAtIndex:i]).delegate = nil;
     }
+    [watchOnScreen release];
+    watchOnScreen = nil;
     [navs release];
     topBar.delegate = nil;
     [topBar release];
@@ -219,6 +224,7 @@ static PTRootController *PTRootInstance = nil;
             [self appearTop:next];
         }
     }
+    [self setWatchOnScreen:[self watchOnTop]];
 }
 
 - (UINavigationController *)selectedNavigation
@@ -235,25 +241,58 @@ static PTRootController *PTRootInstance = nil;
     return [nav.viewControllers lastObject];
 }
 
-/* A tap on the tab bar: another tab is selected; the selected tab goes back to the top of its list. */
-- (void)tabBar:(PTTabBar *)bar didSelectIndex:(NSInteger)index
+/* A tap on a tab (the tab bar, or the debug control): another tab is selected; the selected tab goes back to the top of
+ * its list (popped to its root, which is scrolled to the top). */
+- (void)tabTapped:(NSUInteger)index animated:(BOOL)animated
 {
     UINavigationController *nav;
-    id top;
+    UIViewController *root;
 
-    if ((NSUInteger)index != tabIndex) {
-        self.selectedIndex = (NSUInteger)index;
+    if (index >= [navs count]) {
+        return;
+    }
+    if (index != tabIndex) {
+        self.selectedIndex = index;
         return;
     }
     nav = [self selectedNavigation];
     if ([nav.viewControllers count] > 1) {
-        [nav popToRootViewControllerAnimated:YES];
-    } else {
-        top = [nav.viewControllers lastObject];
-        if ([top respondsToSelector:@selector(scrollToTop)]) {
-            [top scrollToTop];
-        }
+        [nav popToRootViewControllerAnimated:animated];
     }
+    root = [nav.viewControllers objectAtIndex:0];
+    if ([root respondsToSelector:@selector(scrollToTop)]) {
+        [root scrollToTop];
+    }
+}
+
+- (void)tabBar:(PTTabBar *)bar didSelectIndex:(NSInteger)index
+{
+    if (index >= 0) {
+        [self tabTapped:(NSUInteger)index animated:YES];
+    }
+}
+
+/* The watch page on screen: the top of the selected tab, when that is a watch page. */
+- (PTWatchController *)watchOnTop
+{
+    UIViewController *top = [self topController];
+
+    return [top isKindOfClass:[PTWatchController class]] ? (PTWatchController *)top : nil;
+}
+
+/* The watch page on screen changes: the old one goes off screen (its video goes to audio), the new one comes on. */
+- (void)setWatchOnScreen:(PTWatchController *)w
+{
+    PTWatchController *old = watchOnScreen;
+
+    if (w == old) {
+        return;
+    }
+    watchOnScreen = [w retain];
+    [old setOnScreen:NO];
+    [old release];
+    [watchOnScreen setOnScreen:YES];
+    [[PTMiniPlayer shared] refresh];
 }
 
 /* ---- the top bar ---- */
@@ -289,6 +328,9 @@ static PTRootController *PTRootInstance = nil;
     if (nav != [self selectedNavigation]) {
         return;
     }
+    /* the watch page on screen follows what is shown: a screen pushed over it takes its video to audio, and a pop back
+     * to it brings the video back (the page gets no UIKit appearance callbacks on the 3G) */
+    [self setWatchOnScreen:(full ? (PTWatchController *)vc : nil)];
     [nav setNavigationBarHidden:(root || full) animated:animated];
     [self layoutChromeFor:vc animated:animated];
 }
@@ -303,12 +345,29 @@ static PTRootController *PTRootInstance = nil;
 
 /* ---- notifications ---- */
 
-/* The mini player was tapped: the watch page of the current video opens on the selected tab. */
+/* The mini player was tapped: the watch page that is in a stack comes back (its tab is selected, and the stack is popped
+ * to it), so that no second page is stacked. Without one, a new watch page opens on the selected tab. */
 - (void)miniPlayerTapped:(NSNotification *)note
 {
-    UIViewController *top = [self topController];
-    if (top != nil) {
-        [PTRouter openCurrentWatchFrom:top];
+    NSUInteger i, j;
+
+    for (i = 0; i < [navs count]; i++) {
+        UINavigationController *nav = [navs objectAtIndex:i];
+
+        for (j = [nav.viewControllers count]; j > 0; j--) {
+            UIViewController *vc = [nav.viewControllers objectAtIndex:j - 1];
+
+            if ([vc isKindOfClass:[PTWatchController class]]) {
+                if (i != tabIndex) {
+                    self.selectedIndex = i;
+                }
+                [nav popToViewController:vc animated:YES];
+                return;
+            }
+        }
+    }
+    if ([self topController] != nil) {
+        [PTRouter openCurrentWatchFrom:[self topController]];
     }
 }
 

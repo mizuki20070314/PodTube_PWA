@@ -16,4 +16,11 @@
 /* entry: id, title, channel, channelId, thumb, duration (see PTNowPlaying). playlistId may be nil. */
 - (id)initWithEntry:(NSDictionary *)entry playlistId:(NSString *)playlistId;
 
+/* The page is on screen (the root calls this when it is the top of the selected tab, and when it is not). Its video
+ * plays only then: on, the video is wanted (and the page's video starts if nothing plays it yet); off, it goes to audio. */
+- (void)setOnScreen:(BOOL)on;
+
+/* Another video for a page that is already in the stack (PTRouter reuses the page instead of pushing a new one). */
+- (void)reuseForEntry:(NSDictionary *)e;
+
 @end
