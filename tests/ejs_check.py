@@ -96,6 +96,8 @@ def server_checks(base, key):
     check("ejs/player: a bad video id is refused", st == 400, "http %s" % st)
     st, js = call(base, "/ejs/solve", {"player": "/etc/passwd", "s": [], "n": ["abc"]}, key=key)
     check("ejs/solve: a bad player path is refused", st == 400, "http %s" % st)
+    st, js = call(base, "/ejs/solve", {"player": "/s/player/b6fad11a/../../x/base.js", "s": [], "n": ["abc"]}, key=key)
+    check("ejs/solve: a player path with .. is refused", st == 400, "http %s" % st)
     st, js = call(base, "/ejs/solve", {"player": "/s/player/b6fad11a/x/base.js", "s": [], "n": ['a"b']}, key=key)
     check("ejs/solve: a challenge with quotes is refused", st == 400, "http %s" % st)
     st, js = call(base, "/ejs/solve", {"player": "/s/player/b6fad11a/x/base.js", "s": [],

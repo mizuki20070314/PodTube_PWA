@@ -42,7 +42,7 @@ KEEP_PLAYERS = 2
 MAX_SOLVED = 512
 MAX_EMBEDS = 200
 
-_PLAYER_PATH = re.compile(r"^/s/player/([0-9a-f]{8})/[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+){0,3}/base\.js\Z")
+_PLAYER_PATH = re.compile(r"^(?!.*\.\.)/s/player/([0-9a-f]{8})/[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+){0,3}/base\.js\Z")
 _CHALLENGE = re.compile(r"^[A-Za-z0-9_.\-~=+/,%!*()'\[\]{}|:]{1,300}\Z")
 _FLAGS = re.compile(r"^[A-Za-z0-9_\-=%]{0,2000}\Z")
 _VIDEO = re.compile(r"^[0-9A-Za-z_-]{11}\Z")
@@ -180,10 +180,11 @@ def _embed(video_id):
     """The embed page of a video, read the way yt-dlp's web_embedded client reads it."""
     page = _get("%s/embed/%s?html5=1" % (ORIGIN, video_id), referer=EMBED_URL)
     i = page.find('"INNERTUBE_CONTEXT"')
-    if i < 0:
+    start = page.find("{", i) if i >= 0 else -1
+    if start < 0:
         raise EjsError("upstream", "no context in the embed page")
     try:
-        ctx = _json_object(page, page.index("{", i))
+        ctx = _json_object(page, start)
     except ValueError:
         raise EjsError("upstream", "the embed context is not readable")
     client = ctx.get("client") if isinstance(ctx, dict) else None
@@ -196,11 +197,13 @@ def _embed(video_id):
     thirdparty["embedUrl"] = EMBED_URL
     flags = ""
     j = page.find('"WEB_PLAYER_CONTEXT_CONFIG_ID_EMBEDDED_PLAYER"')
-    if j >= 0:
+    jstart = page.find("{", j) if j >= 0 else -1
+    if jstart >= 0:
         try:
-            cfg = _json_object(page, page.index("{", j))
-            if isinstance(cfg.get("encryptedHostFlags"), str) and _FLAGS.match(cfg["encryptedHostFlags"]):
-                flags = cfg["encryptedHostFlags"]
+            cfg = _json_object(page, jstart)
+            value = cfg.get("encryptedHostFlags") if isinstance(cfg, dict) else None
+            if isinstance(value, str) and _FLAGS.match(value):
+                flags = value
         except ValueError:
             flags = ""
     m = _JSURL.search(page)
