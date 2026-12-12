@@ -569,3 +569,47 @@ Later round (the picture tap, and the lock on this phone; builds 87bf677 and a29
 - Open: the build the user confirmed (008e290) handed off to audio at WillResignActive, and this change removes that
   hand-off on this phone. If the retest shows the lock as resign-only with silence, the resign-active hand-off is the one
   to bring back; the background one stays a no-op.
+
+## Round of 2026-12-12 (late): Google sign-in on the 3G (device code, the account's data)
+
+Built (the server is unchanged; the routes are the ones in srv/podtube/api.py):
+- `PTAccount` (App/Services): the tokens in `Application Support/com.podtube.iphone3g/account.plist`, mode 0600 (no
+  keychain on the fake-signed build). A token with less than 90 s left is refreshed first, one refresh at a time. A
+  refresh answered `revoked` signs out here. Sign-out deletes the file and revokes the refresh token at Google (best
+  effort). A debug demo (memory only, no account requests). Posts `PTAccountChangedNotification`, and
+  `PTAccountActionFailedNotification` when a write is refused (the root shows the toast).
+- `PTAPI`: the token goes in `X-PT-Token` (`callMethod:...token:`). The account calls: device code, poll, refresh, revoke,
+  profile, subscriptions, channels, watch state, like, subscribe, editplaylist (WL), track start and end. The home request
+  carries the token when a valid one is held.
+- `PTSignInController` (App/UI): the code, the verification URL as text, a copy button. It polls at the server's interval
+  (`slow_down` adds 5 s) and ends at approval, denial, expiry, or failure. Leaving the screen cancels the polling.
+- Settings: the account section first (sign in, or the name and sign out). マイページ: the account block on top, and the
+  profile card shows the account's name and handle.
+- While signed in: the watch page's like and dislike pills (state from `acct/watchstate`), subscribe on the watch and
+  channel pages, Watch later (WL), and the account's channels merged into 登録チャンネル at sign-in. A refused write puts
+  the local state back and shows the toast.
+- History (`PTAccountHistory`): `track/start` when a play starts, `track/end` when it stops or ends (only for at least 5 s
+  watched; three refusals in a row pause it for ten minutes). A guest and the demo send nothing.
+- Debug: `open signin`, `demoaccount on|off`, and `closemini` in the command table; the state JSON has `account`
+  {signedIn, demo} (flags only, never a token).
+
+Device check (build 3859f86; the profile-card change went in 5448fb1):
+- Launch: state `account` {signedIn false, demo false}.
+- マイページ as a guest: the sign-in button and its hint (`10-library-guest.png`).
+- `demoaccount on`: マイページ shows デモ ユーザー and @demo with ログアウト (`11-library-demo.png`). Settings shows the
+  アカウント section: ログイン中 and ログアウト (`12-settings-demo.png`). 登録チャンネル shows the three demo channels
+  (`13-channels-demo.png`); `demoaccount off` removes them (`14-channels-after-demo-off.png`).
+- `open signin`: the server gave a code (`PTSIGNIN code given (polls every 5 s)`), and the screen shows the code and
+  https://www.google.com/device (`21-signin-code.png`). Nothing was approved. `back` popped the screen at 23:15:00 (the
+  stack went back to マイページ, Settings). No account is signed in.
+- Playback as a guest, with the new play hooks: `open watch dQw4w9WgXcQ` plays (audio 3, 10.7 s). `closemini` stops it
+  and clears now-playing (`31-after-closemini.png`).
+- Screenshots are in iphone3g/shots/ (git-ignored). The sign-in screenshot shows a device code: do not commit it.
+
+Not verified on the device (needs a real sign-in by the user, not attempted):
+- The approval itself, the token refresh, the revocation, and sign-out at Google.
+- Likes, subscribe, and Watch later with the account; the account's channels merged at sign-in.
+- Track start and end for a signed-in play (a guest's play returns at once).
+- The watch page's like pills while signed in.
+
+CI: 3859f86 and f20317e: `RESULT: PASS (0 of 29 gates failed)`.
