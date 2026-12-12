@@ -548,3 +548,24 @@ Device check of this round (build 221a4aa, CI 29 of 29; `dev.py syslog` and `ctl
   0, fullscreen before 1, restartable 1`, then `PTVIDEO back from fullscreen at 30.6 s`, and the picture played again from
   30.6 s in the same session (21:28, 2exWEKrUjro).
 - Not run by the orchestrator: the lock screen (see the report).
+
+Later round (the picture tap, and the lock on this phone; builds 87bf677 and a292ab5):
+- A tap on the picture did nothing while playing: the movie's view takes the touches of its own area on this OS, so the
+  gesture on the picture's container never fired. A clear tap catcher now lies over the picture, above the movie's view
+  and below the transport and the close button. Its tap is the same toggle as `ctl.py tappicture`. Each show or hide is
+  logged as `PTCONTROLS show|hide (reason)`. The auto-hide acts only on a change of the playing state.
+  Checked on the device (22:06 to 22:08): hidden 3 s after the start (`PTCONTROLS hide (timer)`); `tappicture` gives the
+  hit-test view `tap catcher` at the picture's top right, then `show (tappicture)`; `tapplay` pauses through the play
+  button's action (state 4), plays again, and hides 3 s later. Fullscreen: on, pause and play respond, and off resumes in
+  place (`movie stopped: reason 2`, `back from fullscreen at 68.3 s`). A finger on the picture is not something the tools
+  can send: a real tap shows as `PTCONTROLS show (tap)` in the log.
+- Lock on a phone without multitasking: a resign or a background does not hand over to audio. The log line is
+  `PTVIDEO lock/resign: keep playing (no multitasking)`. `uiopen` gives the same notification sequence as the lock
+  (`leaving the foreground (background)` with no resign line, 22:09:45), and the code path is a no-op there. The process
+  stopped logging within about 2 s of that, and a new PID started at the next launch. The audio-only case (22:11:30) stopped
+  the same way. So no code path here keeps sound going after the app leaves the foreground: the lock needs a retest.
+- `UIApplicationExitsOnSuspend`: removed in 87bf677 and put back in a292ab5. The notifications are the same with and
+  without it, so it is not the cause.
+- Open: the build the user confirmed (008e290) handed off to audio at WillResignActive, and this change removes that
+  hand-off on this phone. If the retest shows the lock as resign-only with silence, the resign-active hand-off is the one
+  to bring back; the background one stays a no-op.
