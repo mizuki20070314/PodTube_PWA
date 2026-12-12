@@ -1,5 +1,10 @@
 /*
  * PTWatchController -- see PTWatchController.h. MRC, iOS 4.2.
+ *
+ * The page follows the original app's watch page: the video on top (the movie's picture while PTPlayer plays
+ * the video, else the artwork), with the transport over it; the title, the views and date with もっと見る (the
+ * description); the pills (the likes, 共有, 後で見る); the channel with its subscribe pill; the comments card;
+ * 次の動画 with the red autoplay switch; then the related videos as cards.
  */
 #import "PTWatchController.h"
 
@@ -7,25 +12,32 @@
 
 #import "../Library/PTLibrary.h"
 #import "../Services/PTAPI.h"
-#import "../Services/PTPlayer.h"
 #import "../Services/PTErrors.h"
 #import "../Services/PTImageCache.h"
 #import "../Services/PTJSON.h"
 #import "../Services/PTModels.h"
 #import "../Services/PTNet.h"
+#import "../Services/PTPlayer.h"
 #import "../Services/PTSettings.h"
+#import "PTCommentsController.h"
 #import "PTIcon.h"
 #import "PTListRow.h"
 #import "PTMiniPlayer.h"
 #import "PTNowPlaying.h"
 #import "PTRouter.h"
+#import "PTSeekBar.h"
 #import "PTSettingsController.h"
 #import "PTStrings.h"
 #import "PTTheme.h"
+#import "PTToggle.h"
 
 #define PT_ART_W 320.0
 #define PT_ART_H 180.0
-#define PT_DESC_COLLAPSED_LINES 3
+#define PT_BODY_W 296.0          /* the text column: 12 points in from each side */
+#define PT_PILL_H 36.0
+#define PT_CHANNEL_H 56.0
+#define PT_COMMENTS_H 84.0
+#define PT_TITLE_LINES 2
 
 typedef enum {
     PTStatusNone = 0,
@@ -46,20 +58,25 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 
 /* private methods, declared here so that every call site sees them (no implicit-declaration warnings) */
 @interface PTWatchController ()
-- (void)addToHead:(UIView *)v;
 - (void)buildHead;
 - (void)releaseViews;
 - (void)layoutHead;
 - (void)refreshLabels;
 - (void)refreshLaterButton;
+- (void)refreshSubscribe;
+- (void)refreshComments;
 - (void)applyWatchInfo:(NSDictionary *)info;
 - (void)loadArtwork;
 - (void)loadChannelAvatar;
+- (void)loadCommentsTeaser;
+- (void)loadCommentAvatar;
+- (NSString *)laterTitle;
 - (void)switchToEntry:(NSDictionary *)e;
 - (void)setStatus:(NSString *)text action:(PTStatusAction)action;
 - (void)updateTransport;
 - (void)placeVideo:(PTPlayer *)a;
 - (BOOL)isMine;
+- (NSDictionary *)channelEntry;
 @end
 
 @implementation PTWatchController {
@@ -69,10 +86,14 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     NSString *titleText;
     NSString *metaText;
     NSString *descriptionText;
+    NSString *likeText;
     NSString *channelId;
     NSString *channelName;
     NSString *channelAvatar;
     NSString *channelSubs;
+    NSString *commentsToken;
+    NSString *commentCount;
+    PTComment *firstComment;
     NSString *statusKey;
     PTStatusAction statusAction;
     BOOL descExpanded;
@@ -80,35 +101,50 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     BOOL visibleCounted;
     PTNetToken *artToken;
     PTNetToken *avatarToken;
+    PTNetToken *commentToken;
+    PTNetToken *commentAvatarToken;
 
     /* the table header, built in viewDidLoad; the views are owned by head */
     UIView *head;
     UIImageView *artwork;
+    UIView *bottomStrip;         /* the dark band at the foot of the video: time and seek bar */
+    UIButton *closeButton;       /* chevron down: leaves the page */
     UIButton *playButton;
     UIButton *backButton;
     UIButton *forwardButton;
     UIActivityIndicatorView *busy;
-    UISlider *slider;
-    UILabel *elapsedLabel;
-    UILabel *remainingLabel;
+    PTSeekBar *seekBar;
+    UILabel *timeLabel;
+    UIButton *audioBadge;        /* "audio only" over the picture; tapping tries the video again */
+    UIButton *fullscreenButton;  /* over the video picture */
     UILabel *statusLabel;
     UIButton *statusButton;
     UILabel *titleLabel;
     UILabel *metaLabel;
+    UIButton *moreButton;        /* もっと見る / 閉じる */
+    UILabel *descLabel;
+    UIScrollView *pillScroll;
+    UIImageView *likeContainer;
+    UIButton *likeButton;
+    UIButton *dislikeButton;
+    UIView *likeDivider;
+    UIButton *shareButton;
     UIButton *laterButton;
-    UIButton *channelButton;
+    UIControl *channelButton;
     UIImageView *avatarView;
     UILabel *nameLabel;
     UILabel *subsLabel;
-    UIImageView *chevron;
-    UILabel *descLabel;
-    UIButton *descToggle;
+    UIButton *subscribeButton;
+    UIButton *commentsCard;
+    UILabel *commentsTitle;
+    UILabel *commentsCount;
+    UIImageView *commentsChevron;
+    UIImageView *commentAvatar;
+    UILabel *commentText;
+    UILabel *upNextLabel;
     UILabel *autoLabel;
-    UISwitch *autoSwitch;
-    UILabel *relatedLabel;
+    PTToggle *autoToggle;
     UIView *placedVideo;         /* the movie's view while it is on this page (retained) */
-    UIButton *audioBadge;        /* "audio only" over the artwork; tapping tries the video again */
-    UIButton *fullscreenButton;  /* over the video picture */
 }
 
 - (id)initWithEntry:(NSDictionary *)e playlistId:(NSString *)pl
@@ -124,8 +160,11 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
         channelId = [[e pt_string:@"channelId"] copy];
         metaText = @"";
         descriptionText = @"";
+        likeText = @"";
         channelSubs = @"";
         channelAvatar = @"";
+        commentCount = @"";
+        commentsToken = nil;
         statusKey = nil;
         statusAction = PTStatusNone;
 
@@ -147,16 +186,24 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     [artToken release];
     [avatarToken cancel];
     [avatarToken release];
+    [commentToken cancel];
+    [commentToken release];
+    [commentAvatarToken cancel];
+    [commentAvatarToken release];
     [entry release];
     [videoId release];
     [playlistId release];
     [titleText release];
     [metaText release];
     [descriptionText release];
+    [likeText release];
     [channelId release];
     [channelName release];
     [channelAvatar release];
     [channelSubs release];
+    [commentsToken release];
+    [commentCount release];
+    [firstComment release];
     [statusKey release];
     [self releaseViews];
     [super dealloc];
@@ -164,16 +211,10 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 
 /* ---- the page ---- */
 
-/* Every view of the header is retained by this controller (released in releaseViews) and added to the
- * header, which retains it again. */
-- (void)addToHead:(UIView *)v
-{
-    [head addSubview:v];
-}
-
 - (void)buildHead
 {
     UIFont *small = [PTTheme metaFont];
+    UIColor *dim = [UIColor colorWithWhite:0.0 alpha:0.55];
 
     head = [[UIView alloc] initWithFrame:CGRectMake(0, 0, PT_ART_W, 600)];
     head.backgroundColor = [PTTheme background];
@@ -182,72 +223,71 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     artwork.backgroundColor = [PTTheme thumbPlaceholder];
     artwork.contentMode = UIViewContentModeScaleAspectFill;
     artwork.clipsToBounds = YES;
-    [self addToHead:artwork];
+    [head addSubview:artwork];
+
+    /* the transport, over the picture */
+    playButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
+    playButton.frame = CGRectMake(128, 58, 64, 64);
+    [playButton addTarget:self action:@selector(playPressed) forControlEvents:UIControlEventTouchUpInside];
+    [head addSubview:playButton];
+
+    busy = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
+    busy.center = CGPointMake(160, 90);
+    busy.hidesWhenStopped = YES;
+    [head addSubview:busy];
+
+    backButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
+    backButton.frame = CGRectMake(56, 64, 52, 52);
+    [backButton setImage:[PTIcon imageNamed:@"replay_10" size:36 color:[PTTheme text]] forState:UIControlStateNormal];
+    [backButton addTarget:self action:@selector(backPressed) forControlEvents:UIControlEventTouchUpInside];
+    [head addSubview:backButton];
+
+    forwardButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
+    forwardButton.frame = CGRectMake(212, 64, 52, 52);
+    [forwardButton setImage:[PTIcon imageNamed:@"forward_10" size:36 color:[PTTheme text]] forState:UIControlStateNormal];
+    [forwardButton addTarget:self action:@selector(forwardPressed) forControlEvents:UIControlEventTouchUpInside];
+    [head addSubview:forwardButton];
+
+    bottomStrip = [[UIView alloc] initWithFrame:CGRectMake(0, PT_ART_H - 38, PT_ART_W, 38)];
+    bottomStrip.backgroundColor = dim;
+    [head addSubview:bottomStrip];
+
+    timeLabel = [[UILabel alloc] initWithFrame:CGRectMake(10, 2, 240, 14)];
+    timeLabel.backgroundColor = [UIColor clearColor];
+    timeLabel.textColor = [UIColor whiteColor];
+    timeLabel.font = [UIFont boldSystemFontOfSize:11.0];
+    [bottomStrip addSubview:timeLabel];
+
+    fullscreenButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
+    fullscreenButton.frame = CGRectMake(PT_ART_W - 40, 0, 40, 18);
+    [fullscreenButton setImage:[PTIcon imageNamed:@"fullscreen" size:20 color:[PTTheme text]] forState:UIControlStateNormal];
+    [fullscreenButton addTarget:self action:@selector(fullscreenTapped) forControlEvents:UIControlEventTouchUpInside];
+    fullscreenButton.hidden = YES;
+    [bottomStrip addSubview:fullscreenButton];
+
+    seekBar = [[PTSeekBar alloc] initWithFrame:CGRectMake(0, 18, PT_ART_W, 20)];
+    [seekBar addTarget:self action:@selector(sliderTouchDown) forControlEvents:UIControlEventTouchDown];
+    [seekBar addTarget:self action:@selector(sliderChanged) forControlEvents:UIControlEventValueChanged];
+    [seekBar addTarget:self action:@selector(sliderTouchUp) forControlEvents:UIControlEventTouchUpInside];
+    [bottomStrip addSubview:seekBar];
+
+    closeButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
+    closeButton.frame = CGRectMake(4, 4, 40, 40);
+    [closeButton setImage:[PTIcon imageNamed:@"keyboard_arrow_down" size:30 color:[PTTheme text]] forState:UIControlStateNormal];
+    [closeButton addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [head addSubview:closeButton];
 
     audioBadge = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
-    audioBadge.frame = CGRectMake(8, 8, 104, 24);
+    audioBadge.frame = CGRectMake(PT_ART_W - 118, 10, 110, 22);
     audioBadge.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.6];
-    audioBadge.titleLabel.font = [UIFont boldSystemFontOfSize:12.0];
+    audioBadge.titleLabel.font = [UIFont boldSystemFontOfSize:11.0];
     [audioBadge setTitle:PTStr(@"watch.audioOnly") forState:UIControlStateNormal];
     [audioBadge setTitleColor:[PTTheme text] forState:UIControlStateNormal];
     [audioBadge addTarget:self action:@selector(audioBadgeTapped) forControlEvents:UIControlEventTouchUpInside];
     audioBadge.hidden = YES;
     [head addSubview:audioBadge];
 
-    fullscreenButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
-    fullscreenButton.frame = CGRectMake(232, 138, 80, 34);
-    fullscreenButton.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.6];
-    fullscreenButton.titleLabel.font = [UIFont boldSystemFontOfSize:13.0];
-    [fullscreenButton setTitle:PTStr(@"watch.fullscreen") forState:UIControlStateNormal];
-    [fullscreenButton setTitleColor:[PTTheme text] forState:UIControlStateNormal];
-    [fullscreenButton addTarget:self action:@selector(fullscreenTapped) forControlEvents:UIControlEventTouchUpInside];
-    fullscreenButton.hidden = YES;
-    [head addSubview:fullscreenButton];
-
-    playButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
-    playButton.frame = CGRectMake(128, 186, 64, 64);
-    [playButton addTarget:self action:@selector(playPressed) forControlEvents:UIControlEventTouchUpInside];
-    [head addSubview:playButton];
-
-    busy = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
-    busy.center = CGPointMake(160, 218);
-    busy.hidesWhenStopped = YES;
-    [self addToHead:busy];
-
-    backButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
-    backButton.frame = CGRectMake(50, 192, 52, 52);
-    [backButton setImage:[PTIcon imageNamed:@"replay_10" size:36 color:[PTTheme text]] forState:UIControlStateNormal];
-    [backButton addTarget:self action:@selector(backPressed) forControlEvents:UIControlEventTouchUpInside];
-    [head addSubview:backButton];
-
-    forwardButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
-    forwardButton.frame = CGRectMake(218, 192, 52, 52);
-    [forwardButton setImage:[PTIcon imageNamed:@"forward_10" size:36 color:[PTTheme text]] forState:UIControlStateNormal];
-    [forwardButton addTarget:self action:@selector(forwardPressed) forControlEvents:UIControlEventTouchUpInside];
-    [head addSubview:forwardButton];
-
-    slider = [[UISlider alloc] initWithFrame:CGRectMake(10, 254, 300, 30)];
-    slider.minimumValue = 0;
-    slider.maximumValue = 1;
-    [slider addTarget:self action:@selector(sliderTouchDown) forControlEvents:UIControlEventTouchDown];
-    [slider addTarget:self action:@selector(sliderChanged) forControlEvents:UIControlEventValueChanged];
-    [slider addTarget:self action:@selector(sliderTouchUp)
-     forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
-    [self addToHead:slider];
-
-    elapsedLabel = [[UILabel alloc] initWithFrame:CGRectMake(12, 284, 120, 16)];
-    elapsedLabel.backgroundColor = [PTTheme background];
-    elapsedLabel.textColor = [PTTheme secondaryText];
-    elapsedLabel.font = small;
-    [self addToHead:elapsedLabel];
-
-    remainingLabel = [[UILabel alloc] initWithFrame:CGRectMake(188, 284, 120, 16)];
-    remainingLabel.backgroundColor = [PTTheme background];
-    remainingLabel.textColor = [PTTheme secondaryText];
-    remainingLabel.font = small;
-    remainingLabel.textAlignment = UITextAlignmentRight;
-    [self addToHead:remainingLabel];
-
+    /* the text below the picture */
     statusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     statusLabel.backgroundColor = [PTTheme background];
     statusLabel.textColor = [PTTheme secondaryText];
@@ -255,7 +295,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     statusLabel.textAlignment = UITextAlignmentCenter;
     statusLabel.numberOfLines = 0;
     statusLabel.lineBreakMode = UILineBreakModeWordWrap;
-    [self addToHead:statusLabel];
+    [head addSubview:statusLabel];
 
     statusButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
     statusButton.titleLabel.font = [UIFont boldSystemFontOfSize:15.0];
@@ -266,47 +306,23 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     titleLabel.backgroundColor = [PTTheme background];
     titleLabel.textColor = [PTTheme text];
-    titleLabel.font = [UIFont boldSystemFontOfSize:16.0];
-    titleLabel.numberOfLines = 0;
+    titleLabel.font = [UIFont boldSystemFontOfSize:17.0];
+    titleLabel.numberOfLines = PT_TITLE_LINES;
     titleLabel.lineBreakMode = UILineBreakModeWordWrap;
-    [self addToHead:titleLabel];
+    [head addSubview:titleLabel];
 
     metaLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     metaLabel.backgroundColor = [PTTheme background];
     metaLabel.textColor = [PTTheme secondaryText];
     metaLabel.font = small;
-    [self addToHead:metaLabel];
+    [head addSubview:metaLabel];
 
-    laterButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
-    laterButton.titleLabel.font = [UIFont boldSystemFontOfSize:14.0];
-    [laterButton setTitleColor:[PTTheme text] forState:UIControlStateNormal];
-    [laterButton addTarget:self action:@selector(laterTapped) forControlEvents:UIControlEventTouchUpInside];
-    [head addSubview:laterButton];
-
-    channelButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
-    channelButton.backgroundColor = [PTTheme background];
-    [channelButton addTarget:self action:@selector(channelTapped) forControlEvents:UIControlEventTouchUpInside];
-    [head addSubview:channelButton];
-
-    avatarView = [[UIImageView alloc] initWithFrame:CGRectMake(12, 10, 40, 40)];
-    avatarView.backgroundColor = [PTTheme surface];
-    [channelButton addSubview:avatarView];
-
-    nameLabel = [[UILabel alloc] initWithFrame:CGRectMake(62, 10, 220, 18)];
-    nameLabel.backgroundColor = [PTTheme background];
-    nameLabel.textColor = [PTTheme text];
-    nameLabel.font = [UIFont boldSystemFontOfSize:15.0];
-    [channelButton addSubview:nameLabel];
-
-    subsLabel = [[UILabel alloc] initWithFrame:CGRectMake(62, 31, 220, 14)];
-    subsLabel.backgroundColor = [PTTheme background];
-    subsLabel.textColor = [PTTheme secondaryText];
-    subsLabel.font = small;
-    [channelButton addSubview:subsLabel];
-
-    chevron = [[UIImageView alloc] initWithFrame:CGRectMake(292, 22, 16, 16)];
-    chevron.image = [PTIcon imageNamed:@"chevron_right" size:16 color:[PTTheme secondaryText]];
-    [channelButton addSubview:chevron];
+    moreButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
+    moreButton.titleLabel.font = [UIFont boldSystemFontOfSize:12.0];
+    [moreButton setTitleColor:[PTTheme secondaryText] forState:UIControlStateNormal];
+    moreButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    [moreButton addTarget:self action:@selector(descToggleTapped) forControlEvents:UIControlEventTouchUpInside];
+    [head addSubview:moreButton];
 
     descLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     descLabel.backgroundColor = [PTTheme background];
@@ -314,103 +330,257 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     descLabel.font = [UIFont systemFontOfSize:13.0];
     descLabel.numberOfLines = 0;
     descLabel.lineBreakMode = UILineBreakModeWordWrap;
-    [self addToHead:descLabel];
+    [head addSubview:descLabel];
 
-    descToggle = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
-    descToggle.titleLabel.font = [UIFont boldSystemFontOfSize:13.0];
-    [descToggle setTitleColor:[PTTheme secondaryText] forState:UIControlStateNormal];
-    [descToggle addTarget:self action:@selector(descToggleTapped) forControlEvents:UIControlEventTouchUpInside];
-    [head addSubview:descToggle];
+    /* the pills: the likes (one pill: 高評価 and 低評価), 共有, 後で見る; they scroll sideways */
+    pillScroll = [[UIScrollView alloc] initWithFrame:CGRectZero];
+    pillScroll.backgroundColor = [PTTheme background];
+    pillScroll.showsHorizontalScrollIndicator = NO;
+    [head addSubview:pillScroll];
+
+    likeContainer = [[UIImageView alloc] initWithImage:[PTTheme pillSurface]];
+    [pillScroll addSubview:likeContainer];
+    likeButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
+    likeButton.titleLabel.font = [PTTheme pillFont];
+    [likeButton setTitleColor:[PTTheme text] forState:UIControlStateNormal];
+    likeButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    likeButton.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 0);
+    likeButton.titleEdgeInsets = UIEdgeInsetsMake(0, 8, 0, 0);
+    [likeButton setImage:[PTIcon imageNamed:@"thumb_up_outline" size:20 color:[PTTheme text]] forState:UIControlStateNormal];
+    [pillScroll addSubview:likeButton];
+    likeDivider = [[UIView alloc] initWithFrame:CGRectZero];
+    likeDivider.backgroundColor = [PTTheme surfaceHigh];
+    [pillScroll addSubview:likeDivider];
+    dislikeButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
+    [dislikeButton setImage:[PTIcon imageNamed:@"thumb_down_outline" size:20 color:[PTTheme text]] forState:UIControlStateNormal];
+    [pillScroll addSubview:dislikeButton];
+
+    shareButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
+    shareButton.titleLabel.font = [PTTheme pillFont];
+    [shareButton setTitleColor:[PTTheme text] forState:UIControlStateNormal];
+    [shareButton setBackgroundImage:[PTTheme pillSurface] forState:UIControlStateNormal];
+    shareButton.contentEdgeInsets = UIEdgeInsetsMake(0, 14, 0, 14);
+    shareButton.titleEdgeInsets = UIEdgeInsetsMake(0, 6, 0, 0);
+    [shareButton setImage:[PTIcon imageNamed:@"share_outline" size:20 color:[PTTheme text]] forState:UIControlStateNormal];
+    [shareButton setTitle:PTStr(@"watch.share") forState:UIControlStateNormal];
+    [shareButton addTarget:self action:@selector(shareTapped) forControlEvents:UIControlEventTouchUpInside];
+    [pillScroll addSubview:shareButton];
+
+    laterButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
+    laterButton.titleLabel.font = [PTTheme pillFont];
+    [laterButton setTitleColor:[PTTheme text] forState:UIControlStateNormal];
+    [laterButton setBackgroundImage:[PTTheme pillSurface] forState:UIControlStateNormal];
+    laterButton.contentEdgeInsets = UIEdgeInsetsMake(0, 14, 0, 14);
+    laterButton.titleEdgeInsets = UIEdgeInsetsMake(0, 6, 0, 0);
+    [laterButton addTarget:self action:@selector(laterTapped) forControlEvents:UIControlEventTouchUpInside];
+    [pillScroll addSubview:laterButton];
+
+    /* the likes are shown, not changed: there is no sign-in in this app */
+    likeButton.enabled = NO;
+    dislikeButton.enabled = NO;
+    [likeButton setTitleColor:[PTTheme text] forState:UIControlStateDisabled];
+
+    /* the channel row: avatar, name, subscribers, and the subscribe pill */
+    channelButton = [[UIControl alloc] initWithFrame:CGRectZero];
+    channelButton.backgroundColor = [PTTheme background];
+    [channelButton addTarget:self action:@selector(channelTapped) forControlEvents:UIControlEventTouchUpInside];
+    [head addSubview:channelButton];
+
+    avatarView = [[UIImageView alloc] initWithFrame:CGRectMake(12, 10, 36, 36)];
+    avatarView.backgroundColor = [PTTheme surface];
+    [channelButton addSubview:avatarView];
+
+    nameLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    nameLabel.backgroundColor = [PTTheme background];
+    nameLabel.textColor = [PTTheme text];
+    nameLabel.font = [UIFont boldSystemFontOfSize:14.0];
+    [channelButton addSubview:nameLabel];
+
+    subsLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    subsLabel.backgroundColor = [PTTheme background];
+    subsLabel.textColor = [PTTheme secondaryText];
+    subsLabel.font = small;
+    [channelButton addSubview:subsLabel];
+
+    subscribeButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
+    subscribeButton.titleLabel.font = [PTTheme pillFont];
+    subscribeButton.contentEdgeInsets = UIEdgeInsetsMake(0, 14, 0, 14);
+    [subscribeButton addTarget:self action:@selector(subscribeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [channelButton addSubview:subscribeButton];
+
+    /* the comments card: the count, the first comment */
+    commentsCard = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
+    [commentsCard setBackgroundImage:[PTTheme cardSurface] forState:UIControlStateNormal];
+    [commentsCard addTarget:self action:@selector(commentsTapped) forControlEvents:UIControlEventTouchUpInside];
+    [head addSubview:commentsCard];
+
+    commentsTitle = [[UILabel alloc] initWithFrame:CGRectZero];
+    commentsTitle.backgroundColor = [UIColor clearColor];
+    commentsTitle.textColor = [PTTheme text];
+    commentsTitle.font = [UIFont boldSystemFontOfSize:14.0];
+    [commentsCard addSubview:commentsTitle];
+
+    commentsCount = [[UILabel alloc] initWithFrame:CGRectZero];
+    commentsCount.backgroundColor = [UIColor clearColor];
+    commentsCount.textColor = [PTTheme secondaryText];
+    commentsCount.font = small;
+    [commentsCard addSubview:commentsCount];
+
+    commentsChevron = [[UIImageView alloc] initWithImage:[PTIcon imageNamed:@"chevron_right" size:18 color:[PTTheme secondaryText]]];
+    [commentsCard addSubview:commentsChevron];
+
+    commentAvatar = [[UIImageView alloc] initWithFrame:CGRectMake(12, 42, 24, 24)];
+    commentAvatar.backgroundColor = [PTTheme surfaceHigh];
+    [commentsCard addSubview:commentAvatar];
+
+    commentText = [[UILabel alloc] initWithFrame:CGRectZero];
+    commentText.backgroundColor = [UIColor clearColor];
+    commentText.textColor = [PTTheme text];
+    commentText.font = [UIFont systemFontOfSize:13.0];
+    commentText.numberOfLines = 2;
+    commentText.lineBreakMode = UILineBreakModeTailTruncation;
+    [commentsCard addSubview:commentText];
+
+    /* 次の動画 and the autoplay switch */
+    upNextLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    upNextLabel.backgroundColor = [PTTheme background];
+    upNextLabel.textColor = [PTTheme text];
+    upNextLabel.font = [UIFont boldSystemFontOfSize:16.0];
+    [head addSubview:upNextLabel];
 
     autoLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     autoLabel.backgroundColor = [PTTheme background];
-    autoLabel.textColor = [PTTheme text];
-    autoLabel.font = [UIFont systemFontOfSize:15.0];
-    [self addToHead:autoLabel];
+    autoLabel.textColor = [PTTheme secondaryText];
+    autoLabel.font = small;
+    [head addSubview:autoLabel];
 
-    autoSwitch = [[UISwitch alloc] initWithFrame:CGRectMake(229, 4, 79, 27)];
-    autoSwitch.on = [PTNowPlaying autoplayEnabled];
-    [autoSwitch addTarget:self action:@selector(autoChanged) forControlEvents:UIControlEventValueChanged];
-    [self addToHead:autoSwitch];
-
-    relatedLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    relatedLabel.backgroundColor = [PTTheme background];
-    relatedLabel.textColor = [PTTheme text];
-    relatedLabel.font = [UIFont boldSystemFontOfSize:16.0];
-    [self addToHead:relatedLabel];
+    autoToggle = [[PTToggle alloc] initWithFrame:CGRectMake(257, 4, 51, 31)];
+    autoToggle.on = [PTNowPlaying autoplayEnabled];
+    [autoToggle addTarget:self action:@selector(autoChanged) forControlEvents:UIControlEventValueChanged];
+    [head addSubview:autoToggle];
 }
 
 /* Positions the header's views from the top down and sets the header's height. */
 - (void)layoutHead
 {
-    CGFloat y, h;
+    CGFloat y, h, mw;
+    CGFloat pillX = 12;
+    CGFloat pillW;
+    CGFloat likeW;
 
     if (head == nil) {
         return;
     }
-    y = PT_ART_H + 124;     /* the transport: the play row, the slider and the times */
+    y = PT_ART_H;
 
+    /* the status (an error, a retry or a settings button) */
     if ([statusLabel.text length] > 0 && !statusLabel.hidden) {
-        h = [PTTheme heightOfText:statusLabel.text font:statusLabel.font width:296 lines:0];
-        statusLabel.frame = CGRectMake(12, y, 296, h);
-        y += h + 4;
+        h = [PTTheme heightOfText:statusLabel.text font:statusLabel.font width:PT_BODY_W lines:0];
+        statusLabel.frame = CGRectMake(12, y + 8, PT_BODY_W, h);
+        y += h + 16;
     } else {
-        statusLabel.frame = CGRectMake(12, y, 296, 0);
+        statusLabel.frame = CGRectMake(12, y, PT_BODY_W, 0);
     }
     if (!statusButton.hidden) {
-        statusButton.frame = CGRectMake(12, y, 296, 32);
-        y += 36;
+        statusButton.frame = CGRectMake(12, y, PT_BODY_W, 32);
+        y += 40;
     } else {
-        statusButton.frame = CGRectMake(12, y, 296, 0);
+        statusButton.frame = CGRectMake(12, y, PT_BODY_W, 0);
     }
     y += 8;
 
-    h = [PTTheme heightOfText:titleLabel.text font:titleLabel.font width:296 lines:0];
-    titleLabel.frame = CGRectMake(12, y, 296, h);
+    /* the title (two lines), the meta line with もっと見る after it */
+    h = [PTTheme heightOfText:titleLabel.text font:titleLabel.font width:PT_BODY_W lines:PT_TITLE_LINES];
+    titleLabel.frame = CGRectMake(12, y, PT_BODY_W, h);
     y += h + 6;
-    metaLabel.frame = CGRectMake(12, y, 296, 16);
+    mw = ceil([metaLabel.text sizeWithFont:metaLabel.font].width);
+    if (mw > PT_BODY_W - 70) {
+        mw = PT_BODY_W - 70;
+    }
+    metaLabel.frame = CGRectMake(12, y, mw, 16);
+    if ([descriptionText length] > 0) {
+        moreButton.hidden = NO;
+        moreButton.frame = CGRectMake(12 + mw + 8, y - 2, 64, 20);
+    } else {
+        moreButton.hidden = YES;
+        moreButton.frame = CGRectMake(12, y, 0, 0);
+    }
     y += 24;
 
-    laterButton.frame = CGRectMake(12, y, 200, 32);
-    y += 40;
-
-    channelButton.frame = CGRectMake(0, y, PT_ART_W, 60);
-    y += 66;
-
-    if ([descriptionText length] > 0) {
-        CGFloat full = [PTTheme heightOfText:descriptionText font:descLabel.font width:296 lines:0];
-        CGFloat collapsed = [PTTheme heightOfText:descriptionText font:descLabel.font width:296
-                                            lines:PT_DESC_COLLAPSED_LINES];
-        BOOL long_ = full > collapsed + 1;
-        h = descExpanded ? full : collapsed;
-        descLabel.frame = CGRectMake(12, y, 296, h);
-        y += h + 4;
-        if (long_) {
-            descToggle.hidden = NO;
-            descToggle.frame = CGRectMake(12, y, 160, 24);
-            y += 28;
-        } else {
-            descToggle.hidden = YES;
-            descToggle.frame = CGRectMake(12, y, 0, 0);
-        }
+    /* the description, when it is open */
+    if (descExpanded && [descriptionText length] > 0) {
+        h = [PTTheme heightOfText:descriptionText font:descLabel.font width:PT_BODY_W lines:0];
+        descLabel.frame = CGRectMake(12, y, PT_BODY_W, h);
+        descLabel.hidden = NO;
+        y += h + 12;
     } else {
-        descLabel.frame = CGRectMake(12, y, 296, 0);
-        descToggle.hidden = YES;
-        descToggle.frame = CGRectMake(12, y, 0, 0);
+        descLabel.frame = CGRectMake(12, y, PT_BODY_W, 0);
+        descLabel.hidden = YES;
     }
-    y += 10;
 
-    autoLabel.frame = CGRectMake(12, y + 8, 200, 20);
-    autoSwitch.frame = CGRectMake(229, y + 4, 79, 27);
-    y += 40;
+    /* the pills in a row (the like pill is two buttons on one background) */
+    likeW = 12 + 20 + 8 + ceil([likeText sizeWithFont:[PTTheme pillFont]].width) + 16 + 48;
+    if ([likeText length] == 0) {
+        likeW = 12 + 20 + 16 + 48;
+    }
+    likeContainer.frame = CGRectMake(pillX, 0, likeW, PT_PILL_H);
+    likeButton.frame = CGRectMake(pillX, 0, likeW - 48, PT_PILL_H);
+    likeDivider.frame = CGRectMake(pillX + likeW - 48, 9, 1, 18);
+    dislikeButton.frame = CGRectMake(pillX + likeW - 48, 0, 48, PT_PILL_H);
+    pillX += likeW + 8;
+    pillW = ceil([PTStr(@"watch.share") sizeWithFont:[PTTheme pillFont]].width) + 14 + 14 + 26 + 8;
+    shareButton.frame = CGRectMake(pillX, 0, pillW, PT_PILL_H);
+    pillX += pillW + 8;
+    pillW = ceil([[self laterTitle] sizeWithFont:[PTTheme pillFont]].width) + 14 + 14 + 26 + 8;
+    laterButton.frame = CGRectMake(pillX, 0, pillW, PT_PILL_H);
+    pillX += pillW + 12;
+    pillScroll.frame = CGRectMake(0, y, PT_ART_W, PT_PILL_H);
+    pillScroll.contentSize = CGSizeMake(pillX, PT_PILL_H);
+    y += PT_PILL_H + 12;
 
-    relatedLabel.frame = CGRectMake(12, y + 8, 296, 22);
-    y += 40;
+    /* the channel row */
+    channelButton.frame = CGRectMake(0, y, PT_ART_W, PT_CHANNEL_H);
+    {
+        CGFloat bw;
+        NSString *st = subscribeButton.currentTitle;
+        bw = ceil([st sizeWithFont:[PTTheme pillFont]].width) + 28;
+        subscribeButton.frame = CGRectMake(PT_ART_W - 12 - bw, 10, bw, 36);
+        nameLabel.frame = CGRectMake(60, 10, PT_ART_W - 60 - bw - 20, 18);
+        subsLabel.frame = CGRectMake(60, 30, PT_ART_W - 60 - bw - 20, 14);
+    }
+    y += PT_CHANNEL_H + 8;
+
+    /* the comments card, when the video has comments */
+    if ([commentsToken length] > 0) {
+        commentsCard.hidden = NO;
+        commentsCard.frame = CGRectMake(12, y, PT_BODY_W, PT_COMMENTS_H);
+        commentsTitle.frame = CGRectMake(12, 10, 80, 18);
+        mw = ceil([commentsTitle.text sizeWithFont:commentsTitle.font].width);
+        commentsCount.frame = CGRectMake(12 + mw + 8, 12, PT_BODY_W - mw - 60, 16);
+        commentsChevron.frame = CGRectMake(PT_BODY_W - 30, 10, 18, 18);
+        commentAvatar.frame = CGRectMake(12, 42, 24, 24);
+        commentText.frame = CGRectMake(46, 38, PT_BODY_W - 46 - 12, 36);
+        y += PT_COMMENTS_H + 14;
+    } else {
+        commentsCard.hidden = YES;
+        commentsCard.frame = CGRectMake(12, y, 0, 0);
+    }
+
+    /* 次の動画, with the autoplay switch */
+    upNextLabel.frame = CGRectMake(12, y + 8, 180, 22);
+    autoToggle.frame = CGRectMake(PT_ART_W - 12 - 51, y + 6, 51, 31);
+    autoLabel.frame = CGRectMake(PT_ART_W - 12 - 51 - 6 - 60, y + 14, 60, 16);
+    y += 44;
 
     head.frame = CGRectMake(0, 0, PT_ART_W, y);
     if (self.table != nil) {
         self.table.tableHeaderView = head;
     }
+}
+
+- (NSString *)laterTitle
+{
+    return [[PTLibrary shared] isWatchLater:videoId] ? PTStr(@"watch.laterOn") : PTStr(@"watch.later");
 }
 
 - (void)refreshLabels
@@ -421,27 +591,55 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     self.title = ([titleText length] > 0) ? titleText : PTStr(@"tab.home");
     titleLabel.text = (titleText != nil) ? titleText : @"";
     metaLabel.text = metaText;
+    descLabel.text = descriptionText;
+    [moreButton setTitle:(descExpanded ? PTStr(@"watch.less") : PTStr(@"watch.more")) forState:UIControlStateNormal];
     nameLabel.text = (channelName != nil) ? channelName : @"";
     subsLabel.text = channelSubs;
-    descLabel.text = descriptionText;
-    [descToggle setTitle:(descExpanded ? PTStr(@"watch.less") : PTStr(@"watch.more")) forState:UIControlStateNormal];
-    relatedLabel.text = PTStr(@"watch.related");
+    [likeButton setTitle:likeText forState:UIControlStateNormal];
+    upNextLabel.text = PTStr(@"watch.upNext");
     autoLabel.text = PTStr(@"watch.autoplay");
+    commentsTitle.text = PTStr(@"watch.comments");
     [self refreshLaterButton];
+    [self refreshSubscribe];
+    [self refreshComments];
     [self layoutHead];
 }
 
 - (void)refreshLaterButton
 {
     BOOL on;
+
     if (laterButton == nil) {
         return;
     }
     on = [[PTLibrary shared] isWatchLater:videoId];
-    [laterButton setTitle:(on ? PTStr(@"watch.laterOn") : PTStr(@"watch.later")) forState:UIControlStateNormal];
-    [laterButton setImage:[PTIcon imageNamed:(on ? @"watch_later" : @"watch_later_outline") size:22
+    [laterButton setTitle:[self laterTitle] forState:UIControlStateNormal];
+    [laterButton setImage:[PTIcon imageNamed:(on ? @"watch_later" : @"watch_later_outline") size:20
                                        color:[PTTheme text]]
                  forState:UIControlStateNormal];
+}
+
+/* The subscribe pill: white and black when the channel is not subscribed, grey when it is. */
+- (void)refreshSubscribe
+{
+    BOOL on;
+
+    if (subscribeButton == nil) {
+        return;
+    }
+    on = ([channelId length] > 0) && [[PTLibrary shared] isSubscribed:channelId];
+    [subscribeButton setTitle:(on ? PTStr(@"watch.subscribed") : PTStr(@"watch.subscribe")) forState:UIControlStateNormal];
+    [subscribeButton setBackgroundImage:(on ? [PTTheme pillSurface] : [PTTheme pillWhite]) forState:UIControlStateNormal];
+    [subscribeButton setTitleColor:(on ? [PTTheme text] : [UIColor blackColor]) forState:UIControlStateNormal];
+}
+
+- (void)refreshComments
+{
+    if (commentsCount == nil) {
+        return;
+    }
+    commentsCount.text = commentCount;
+    commentText.text = (firstComment != nil) ? firstComment.text : @"";
 }
 
 - (void)viewDidLoad
@@ -475,8 +673,18 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     [avatarToken cancel];
     [avatarToken release];
     avatarToken = nil;
+    [commentToken cancel];
+    [commentToken release];
+    commentToken = nil;
+    [commentAvatarToken cancel];
+    [commentAvatarToken release];
+    commentAvatarToken = nil;
     [artwork release];
     artwork = nil;
+    [bottomStrip release];
+    bottomStrip = nil;
+    [closeButton release];
+    closeButton = nil;
     [playButton release];
     playButton = nil;
     [backButton release];
@@ -485,12 +693,10 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     forwardButton = nil;
     [busy release];
     busy = nil;
-    [slider release];
-    slider = nil;
-    [elapsedLabel release];
-    elapsedLabel = nil;
-    [remainingLabel release];
-    remainingLabel = nil;
+    [seekBar release];
+    seekBar = nil;
+    [timeLabel release];
+    timeLabel = nil;
     [statusLabel release];
     statusLabel = nil;
     [statusButton release];
@@ -499,6 +705,22 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     titleLabel = nil;
     [metaLabel release];
     metaLabel = nil;
+    [moreButton release];
+    moreButton = nil;
+    [descLabel release];
+    descLabel = nil;
+    [pillScroll release];
+    pillScroll = nil;
+    [likeContainer release];
+    likeContainer = nil;
+    [likeButton release];
+    likeButton = nil;
+    [dislikeButton release];
+    dislikeButton = nil;
+    [likeDivider release];
+    likeDivider = nil;
+    [shareButton release];
+    shareButton = nil;
     [laterButton release];
     laterButton = nil;
     [channelButton release];
@@ -509,18 +731,26 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     nameLabel = nil;
     [subsLabel release];
     subsLabel = nil;
-    [chevron release];
-    chevron = nil;
-    [descLabel release];
-    descLabel = nil;
-    [descToggle release];
-    descToggle = nil;
+    [subscribeButton release];
+    subscribeButton = nil;
+    [commentsCard release];
+    commentsCard = nil;
+    [commentsTitle release];
+    commentsTitle = nil;
+    [commentsCount release];
+    commentsCount = nil;
+    [commentsChevron release];
+    commentsChevron = nil;
+    [commentAvatar release];
+    commentAvatar = nil;
+    [commentText release];
+    commentText = nil;
+    [upNextLabel release];
+    upNextLabel = nil;
     [autoLabel release];
     autoLabel = nil;
-    [autoSwitch release];
-    autoSwitch = nil;
-    [relatedLabel release];
-    relatedLabel = nil;
+    [autoToggle release];
+    autoToggle = nil;
     [audioBadge release];
     audioBadge = nil;
     [fullscreenButton release];
@@ -594,6 +824,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     NSArray *rawQueue = [info pt_array:@"queue"];
     NSMutableArray *queue = [NSMutableArray array];
     NSUInteger i;
+    NSString *ctoken = [info pt_string:@"commentsToken"];
 
     if ([t length] > 0) {
         [titleText release];
@@ -608,6 +839,16 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     descriptionText = [[info pt_string:@"description"] copy];
     if (descriptionText == nil) {
         descriptionText = [@"" copy];
+    }
+    [likeText release];
+    likeText = [[info pt_string:@"likeText"] copy];
+    if (likeText == nil) {
+        likeText = [@"" copy];
+    }
+    [commentCount release];
+    commentCount = [[info pt_string:@"commentCount"] copy];
+    if (commentCount == nil) {
+        commentCount = [@"" copy];
     }
     if (ch != nil) {
         NSString *cid = [ch pt_string:@"id"];
@@ -652,7 +893,74 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
                                                                channelId:channelId thumb:[entry pt_string:@"thumb"]
                                                                 duration:[entry pt_string:@"duration"]]];
     }
+
+    /* the comments: the card's count, and its first comment (one page, asked for once per video) */
+    {
+        NSString *next = (ctoken != nil) ? ctoken : @"";
+        NSString *prev = (commentsToken != nil) ? commentsToken : @"";
+        if (![next isEqualToString:prev]) {
+            [commentsToken release];
+            commentsToken = [next copy];
+            [firstComment release];
+            firstComment = nil;
+            [self loadCommentsTeaser];
+        }
+    }
     [self refreshLabels];
+}
+
+/* The first page of comments: the teaser shows its first comment. */
+- (void)loadCommentsTeaser
+{
+    __block PTWatchController *blockSelf = self;
+    NSString *tok = commentsToken;
+
+    [commentToken cancel];
+    [commentToken release];
+    commentToken = nil;
+    if ([tok length] == 0) {
+        return;
+    }
+    commentToken = [[[PTAPI shared] commentsPage:tok done:^(PTFeed *feed, NSError *error) {
+        PTFeedItem *item;
+
+        /* the token is released by the next load or by dealloc (not here, inside its own completion) */
+        if (error != nil || feed == nil || [feed.items count] == 0) {
+            return;
+        }
+        item = [feed.items objectAtIndex:0];
+        if (item.comment != nil) {
+            [blockSelf->firstComment release];
+            blockSelf->firstComment = [item.comment retain];
+            [blockSelf refreshComments];
+            [blockSelf loadCommentAvatar];
+        }
+    }] retain];
+}
+
+- (void)loadCommentAvatar
+{
+    __block PTWatchController *blockSelf = self;
+    __block BOOL finished = NO;
+    NSString *url = (firstComment != nil) ? firstComment.avatar : nil;
+    PTNetToken *t;
+
+    [commentAvatarToken cancel];
+    [commentAvatarToken release];
+    commentAvatarToken = nil;
+    if ([url length] == 0 || commentAvatar == nil) {
+        commentAvatar.image = nil;
+        return;
+    }
+    t = [[PTImageCache shared] imageForURL:url size:CGSizeMake(24, 24) done:^(UIImage *image, NSError *error) {
+        finished = YES;
+        if (image != nil && blockSelf->commentAvatar != nil) {
+            blockSelf->commentAvatar.image = [PTTheme roundImage:image size:24];
+        }
+    }];
+    if (!finished) {
+        commentAvatarToken = [t retain];
+    }
 }
 
 - (void)loadArtwork
@@ -703,11 +1011,11 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
         avatarView.image = nil;
         return;
     }
-    t = [[PTImageCache shared] imageForURL:channelAvatar size:CGSizeMake(40, 40)
+    t = [[PTImageCache shared] imageForURL:channelAvatar size:CGSizeMake(36, 36)
                                       done:^(UIImage *image, NSError *error) {
         finished = YES;
         if (image != nil && blockSelf->avatarView != nil) {
-            blockSelf->avatarView.image = [PTTheme roundImage:image size:40];
+            blockSelf->avatarView.image = [PTTheme roundImage:image size:36];
         }
     }];
     if (!finished) {
@@ -738,6 +1046,17 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     metaText = [@"" copy];
     [descriptionText release];
     descriptionText = [@"" copy];
+    [likeText release];
+    likeText = [@"" copy];
+    [commentCount release];
+    commentCount = [@"" copy];
+    [commentsToken release];
+    commentsToken = nil;
+    [firstComment release];
+    firstComment = nil;
+    [commentToken cancel];
+    [commentToken release];
+    commentToken = nil;
     descExpanded = NO;
     [self showRows:[NSArray array]];
     [self refreshLabels];
@@ -833,7 +1152,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     [self placeVideo:a];
     playButton.hidden = !showPlay;
     if (showPlay) {
-        [playButton setImage:[PTIcon imageNamed:(playing ? @"pause" : @"play_arrow") size:44 color:[PTTheme text]]
+        [playButton setImage:[PTIcon imageNamed:(playing ? @"pause" : @"play_arrow") size:50 color:[PTTheme text]]
                     forState:UIControlStateNormal];
         [busy stopAnimating];
     } else {
@@ -841,17 +1160,20 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     }
     backButton.enabled = mine;
     forwardButton.enabled = mine;
-    slider.enabled = mine;
+    seekBar.enabled = mine;
 
     if (!sliderDragging) {
-        slider.maximumValue = (dur > 0) ? dur : 1;
-        slider.value = (elapsed > slider.maximumValue) ? slider.maximumValue : elapsed;
+        seekBar.maximumValue = (dur > 0) ? dur : 1;
+        seekBar.value = (elapsed > seekBar.maximumValue) ? seekBar.maximumValue : elapsed;
     }
-    elapsedLabel.text = [PTTheme clockText:(sliderDragging ? slider.value : elapsed)];
-    remainingLabel.text = (mine && dur > 0) ? [@"-" stringByAppendingString:[PTTheme clockText:(dur - elapsed > 0 ? dur - elapsed : 0)]] : @"";
     if (!mine) {
-        slider.value = 0;
-        elapsedLabel.text = @"0:00";
+        seekBar.value = 0;
+        timeLabel.text = @"";
+    } else if (dur > 0) {
+        timeLabel.text = [NSString stringWithFormat:@"%@ / %@", [PTTheme clockText:(sliderDragging ? seekBar.value : elapsed)],
+                          [PTTheme clockText:dur]];
+    } else {
+        timeLabel.text = [PTTheme clockText:elapsed];
     }
     [self setStatus:status action:action];
 }
@@ -880,6 +1202,13 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     artwork.hidden = video;
     fullscreenButton.hidden = !video;
     audioBadge.hidden = !([self isMine] && [a mode] == PTPlayerModeAudio && [[PTSettings shared] videoEnabled]);
+}
+
+- (void)closeTapped
+{
+    if (self.navigationController != nil && [self.navigationController.viewControllers count] > 1) {
+        [self.navigationController popViewControllerAnimated:YES];
+    }
 }
 
 - (void)audioBadgeTapped
@@ -944,14 +1273,15 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 
 - (void)sliderChanged
 {
-    elapsedLabel.text = [PTTheme clockText:slider.value];
+    timeLabel.text = [NSString stringWithFormat:@"%@ / %@", [PTTheme clockText:seekBar.value],
+                      [PTTheme clockText:seekBar.maximumValue]];
 }
 
 - (void)sliderTouchUp
 {
     sliderDragging = NO;
     if ([self isMine]) {
-        [[PTPlayer shared] seekToTime:slider.value];
+        [[PTPlayer shared] seekToTime:seekBar.value];
     }
 }
 
@@ -966,7 +1296,16 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     }
 }
 
-/* ---- the buttons under the title ---- */
+/* ---- the pills, the channel row, the comments card ---- */
+
+- (void)shareTapped
+{
+    if ([videoId length] == 0) {
+        return;
+    }
+    [[UIPasteboard generalPasteboard] setString:[NSString stringWithFormat:@"https://www.youtube.com/watch?v=%@", videoId]];
+    [PTTheme toast:PTStr(@"menu.copied") inView:self.view];
+}
 
 - (void)laterTapped
 {
@@ -975,6 +1314,23 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
                                            duration:[entry pt_string:@"duration"]];
     [[PTLibrary shared] toggleWatchLater:e];
     [self refreshLaterButton];
+    [self layoutHead];
+}
+
+- (NSDictionary *)channelEntry
+{
+    return [NSDictionary dictionaryWithObjectsAndKeys:(channelId != nil ? channelId : @""), @"id",
+            (channelName != nil ? channelName : @""), @"name",
+            (channelAvatar != nil ? channelAvatar : @""), @"avatar", nil];
+}
+
+- (void)subscribeTapped
+{
+    if ([channelId length] == 0) {
+        return;
+    }
+    [[PTLibrary shared] toggleSubscription:[self channelEntry]];
+    [self refreshSubscribe];
 }
 
 - (void)channelTapped
@@ -984,16 +1340,25 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     }
 }
 
+- (void)commentsTapped
+{
+    if ([commentsToken length] == 0) {
+        return;
+    }
+    [PTRouter pushController:[[PTCommentsController alloc] initWithCommentsToken:commentsToken count:commentCount]
+                        from:self];
+}
+
 - (void)descToggleTapped
 {
     descExpanded = !descExpanded;
-    [descToggle setTitle:(descExpanded ? PTStr(@"watch.less") : PTStr(@"watch.more")) forState:UIControlStateNormal];
+    [moreButton setTitle:(descExpanded ? PTStr(@"watch.less") : PTStr(@"watch.more")) forState:UIControlStateNormal];
     [self layoutHead];
 }
 
 - (void)autoChanged
 {
-    [PTNowPlaying setAutoplayEnabled:autoSwitch.on];
+    [PTNowPlaying setAutoplayEnabled:autoToggle.on];
 }
 
 /* A related video plays in this page. */

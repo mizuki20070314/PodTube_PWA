@@ -3,76 +3,59 @@
  */
 #import "PTRootController.h"
 
-#import "../Services/PTSettings.h"
 #import "PTHomeController.h"
-#import "PTIcon.h"
 #import "PTLibraryController.h"
 #import "PTMiniPlayer.h"
 #import "PTNowPlaying.h"
 #import "PTRouter.h"
 #import "PTSearchController.h"
 #import "PTSettingsController.h"
+#import "PTShortsController.h"
 #import "PTStrings.h"
+#import "PTSubscriptionsController.h"
+#import "PTTabBar.h"
 #import "PTTheme.h"
+#import "PTTopBar.h"
+#import "PTWatchController.h"
 
-#define PT_TAB_BAR_H 49.0
+#define PT_TAB_COUNT 4
+#define PT_CHROME_ANIMATION 0.25
 
 static PTRootController *PTRootInstance = nil;
 
-@implementation PTRootController
+@interface PTRootController () <PTTopBarDelegate, PTTabBarDelegate>
+- (void)addTabWithRoot:(UIViewController *)root;
+- (void)appearTop:(UINavigationController *)nav;
+- (void)disappearTop:(UINavigationController *)nav;
+- (void)layoutChromeFor:(UIViewController *)top animated:(BOOL)animated;
+- (void)miniPlayerTapped:(NSNotification *)note;
+- (void)languageChanged:(NSNotification *)note;
+@end
+
+@implementation PTRootController {
+    NSMutableArray *navs;          /* one UINavigationController per tab (retained) */
+    NSUInteger tabIndex;
+    BOOL appeared;
+    PTTopBar *topBar;
+    PTTabBar *tabBar;
+}
 
 + (PTRootController *)shared
 {
     return PTRootInstance;
 }
 
-- (UINavigationController *)navigationFor:(UIViewController *)root icon:(NSString *)icon selected:(NSString *)selectedIcon
-                                    title:(NSString *)title tag:(NSInteger)tag
-{
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:root];
-    [PTTheme styleBar:nav.navigationBar];
-    UITabBarItem *item = [[UITabBarItem alloc] initWithTitle:title
-                                                       image:[PTIcon imageNamed:icon size:26 color:[PTTheme text]]
-                                                         tag:tag];
-    /* iOS 4 has one image per tab item (no selectedImage): the outline icon is used in both states */
-    nav.tabBarItem = item;
-    [item release];
-    return [nav autorelease];
-}
-
 - (id)init
 {
-    NSMutableArray *tabs;
-    PTHomeController *home;
-    PTSearchController *search;
-    PTLibraryController *library;
-    PTSettingsController *settings;
-
     self = [super init];
     if (self) {
         PTRootInstance = self;
-        self.delegate = self;
-        tabs = [NSMutableArray arrayWithCapacity:4];
-
-        home = [[PTHomeController alloc] init];
-        [tabs addObject:[self navigationFor:home icon:@"home_outline" selected:@"home" title:PTStr(@"tab.home") tag:0]];
-        [home release];
-
-        search = [[PTSearchController alloc] init];
-        [tabs addObject:[self navigationFor:search icon:@"search" selected:@"search" title:PTStr(@"tab.search") tag:1]];
-        [search release];
-
-        library = [[PTLibraryController alloc] init];
-        [tabs addObject:[self navigationFor:library icon:@"video_library_outline" selected:@"video_library"
-                                      title:PTStr(@"tab.library") tag:2]];
-        [library release];
-
-        settings = [[PTSettingsController alloc] init];
-        [tabs addObject:[self navigationFor:settings icon:@"settings_outline" selected:@"settings"
-                                      title:PTStr(@"tab.settings") tag:3]];
-        [settings release];
-
-        self.viewControllers = tabs;
+        navs = [[NSMutableArray alloc] initWithCapacity:PT_TAB_COUNT];
+        tabIndex = 0;
+        [self addTabWithRoot:[[[PTHomeController alloc] init] autorelease]];
+        [self addTabWithRoot:[[[PTShortsController alloc] init] autorelease]];
+        [self addTabWithRoot:[[[PTSubscriptionsController alloc] init] autorelease]];
+        [self addTabWithRoot:[[[PTLibraryController alloc] init] autorelease]];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(miniPlayerTapped:)
                                                      name:PTMiniPlayerTappedNotification object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(languageChanged:)
@@ -83,28 +66,55 @@ static PTRootController *PTRootInstance = nil;
 
 - (void)dealloc
 {
+    NSUInteger i;
+
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     if (PTRootInstance == self) {
         PTRootInstance = nil;
     }
-    self.delegate = nil;
+    for (i = 0; i < [navs count]; i++) {
+        ((UINavigationController *)[navs objectAtIndex:i]).delegate = nil;
+    }
+    [navs release];
+    topBar.delegate = nil;
+    [topBar release];
+    tabBar.delegate = nil;
+    [tabBar release];
     [super dealloc];
 }
+
+- (void)addTabWithRoot:(UIViewController *)root
+{
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:root];
+    [PTTheme styleBar:nav.navigationBar];
+    nav.navigationBarHidden = YES;      /* the root screen draws the top bar instead */
+    nav.delegate = self;
+    [navs addObject:nav];
+    [nav release];
+}
+
+/* ---- views ---- */
 
 - (void)viewDidLoad
 {
     [super viewDidLoad];
     self.view.backgroundColor = [PTTheme background];
-    /* the tab bar keeps the system's style: UITabBar has no barStyle or tintColor before iOS 5 */
+
+    topBar = [[PTTopBar alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, PT_TOP_BAR_H)];
+    topBar.delegate = self;
+    [self.view addSubview:topBar];
+
+    tabBar = [[PTTabBar alloc] initWithFrame:CGRectMake(0, self.view.bounds.size.height - PT_TAB_BAR_H,
+                                                        self.view.bounds.size.width, PT_TAB_BAR_H)];
+    tabBar.delegate = self;
+    tabBar.selectedIndex = (NSInteger)tabIndex;
+    [self.view addSubview:tabBar];
+
     [self.view addSubview:[PTMiniPlayer shared]];
     [[PTMiniPlayer shared] refresh];
-}
 
-- (void)viewDidLayoutSubviews
-{
-    CGRect b = self.view.bounds;
-    CGFloat top = self.tabBar.hidden ? (b.size.height - PT_TAB_BAR_H) : self.tabBar.frame.origin.y;
-    [PTMiniPlayer shared].frame = CGRectMake(0, top - PT_MINI_HEIGHT, b.size.width, PT_MINI_HEIGHT);
+    [self.view insertSubview:[[navs objectAtIndex:tabIndex] view] atIndex:0];
+    [self layoutChromeFor:[self topController] animated:NO];
 }
 
 - (void)viewDidUnload
@@ -112,27 +122,108 @@ static PTRootController *PTRootInstance = nil;
     [super viewDidUnload];
 }
 
-/* The tab bar's own selection: tapping the selected tab again goes back to the top of its list. */
-- (BOOL)tabBarController:(UITabBarController *)tbc shouldSelectViewController:(UIViewController *)vc
+- (void)viewDidAppear:(BOOL)animated
 {
-    if (vc == self.selectedViewController && [vc isKindOfClass:[UINavigationController class]]) {
-        UINavigationController *nav = (UINavigationController *)vc;
-        if ([nav.viewControllers count] > 1) {
-            [nav popToRootViewControllerAnimated:YES];
-        } else {
-            id top = [nav.viewControllers lastObject];
-            if ([top respondsToSelector:@selector(scrollToTop)]) {
-                [top scrollToTop];
-            }
+    [super viewDidAppear:animated];
+    [self becomeFirstResponder];
+    if (!appeared) {
+        appeared = YES;
+        [self appearTop:[self selectedNavigation]];
+    }
+}
+
+/* The screen on top of a tab is told when it appears and disappears (the root's own appearance is not
+ * forwarded to the tabs, since they are not contained children). */
+- (void)appearTop:(UINavigationController *)nav
+{
+    UIViewController *top = [nav.viewControllers lastObject];
+
+    [top viewWillAppear:NO];
+    [top viewDidAppear:NO];
+}
+
+- (void)disappearTop:(UINavigationController *)nav
+{
+    UIViewController *top = [nav.viewControllers lastObject];
+
+    [top viewWillDisappear:NO];
+    [top viewDidDisappear:NO];
+}
+
+/* The chrome for the screen on top: the top bar only on a root screen, the tab bar except on the watch page,
+ * and the navigation view between them. The mini player sits above the tab bar (or at the bottom). */
+- (void)layoutChromeFor:(UIViewController *)top animated:(BOOL)animated
+{
+    UINavigationController *nav;
+    CGRect b;
+    BOOL full, root;
+    CGFloat navTop, navBottom, miniBottom;
+
+    if (!self.isViewLoaded || topBar == nil || tabBar == nil) {
+        return;
+    }
+    nav = [self selectedNavigation];
+    b = self.view.bounds;
+    full = [top isKindOfClass:[PTWatchController class]];
+    root = (top != nil) && (top == [nav.viewControllers objectAtIndex:0]);
+    navTop = (root && !full) ? PT_TOP_BAR_H : 0.0;
+    navBottom = full ? b.size.height : b.size.height - PT_TAB_BAR_H;
+    miniBottom = navBottom;
+
+    if (animated) {
+        [UIView beginAnimations:nil context:NULL];
+        [UIView setAnimationDuration:PT_CHROME_ANIMATION];
+    }
+    nav.view.frame = CGRectMake(0, navTop, b.size.width, navBottom - navTop);
+    topBar.frame = CGRectMake(0, 0, b.size.width, PT_TOP_BAR_H);
+    topBar.hidden = full || !root;
+    topBar.gearIcon = (tabIndex == PT_TAB_COUNT - 1);
+    tabBar.frame = CGRectMake(0, b.size.height - PT_TAB_BAR_H, b.size.width, PT_TAB_BAR_H);
+    tabBar.hidden = full;
+    [PTMiniPlayer shared].frame = CGRectMake(0, miniBottom - PT_MINI_HEIGHT, b.size.width, PT_MINI_HEIGHT);
+    if (animated) {
+        [UIView commitAnimations];
+    }
+}
+
+/* ---- tabs ---- */
+
+- (NSUInteger)selectedIndex
+{
+    return tabIndex;
+}
+
+- (void)setSelectedIndex:(NSUInteger)index
+{
+    UINavigationController *next;
+    UINavigationController *old;
+
+    if (index >= [navs count] || index == tabIndex) {
+        return;
+    }
+    old = [navs objectAtIndex:tabIndex];
+    next = [navs objectAtIndex:index];
+    if (appeared) {
+        [self disappearTop:old];
+    }
+    [old.view removeFromSuperview];
+    tabIndex = index;
+    tabBar.selectedIndex = (NSInteger)index;
+    if (self.isViewLoaded) {
+        [self.view insertSubview:next.view atIndex:0];
+        [self layoutChromeFor:[self topController] animated:NO];
+        if (appeared) {
+            [self appearTop:next];
         }
     }
-    return YES;
 }
 
 - (UINavigationController *)selectedNavigation
 {
-    UIViewController *vc = self.selectedViewController;
-    return [vc isKindOfClass:[UINavigationController class]] ? (UINavigationController *)vc : nil;
+    if (tabIndex >= [navs count]) {
+        return nil;
+    }
+    return [navs objectAtIndex:tabIndex];
 }
 
 - (UIViewController *)topController
@@ -141,6 +232,75 @@ static PTRootController *PTRootInstance = nil;
     return [nav.viewControllers lastObject];
 }
 
+/* A tap on the tab bar: another tab is selected; the selected tab goes back to the top of its list. */
+- (void)tabBar:(PTTabBar *)bar didSelectIndex:(NSInteger)index
+{
+    UINavigationController *nav;
+    id top;
+
+    if ((NSUInteger)index != tabIndex) {
+        self.selectedIndex = (NSUInteger)index;
+        return;
+    }
+    nav = [self selectedNavigation];
+    if ([nav.viewControllers count] > 1) {
+        [nav popToRootViewControllerAnimated:YES];
+    } else {
+        top = [nav.viewControllers lastObject];
+        if ([top respondsToSelector:@selector(scrollToTop)]) {
+            [top scrollToTop];
+        }
+    }
+}
+
+/* ---- the top bar ---- */
+
+- (void)topBarSearchTapped:(PTTopBar *)bar
+{
+    [self openSearch];
+}
+
+- (void)topBarSettingsTapped:(PTTopBar *)bar
+{
+    [self openSettings];
+}
+
+- (void)openSearch
+{
+    [PTRouter pushController:[[PTSearchController alloc] init] from:[self topController]];
+}
+
+- (void)openSettings
+{
+    [PTRouter pushController:[[PTSettingsController alloc] init] from:[self topController]];
+}
+
+/* ---- navigation: the chrome follows the screen on top ---- */
+
+- (void)navigationController:(UINavigationController *)nav willShowViewController:(UIViewController *)vc
+                    animated:(BOOL)animated
+{
+    BOOL root = (vc == [nav.viewControllers objectAtIndex:0]);
+    BOOL full = [vc isKindOfClass:[PTWatchController class]];
+
+    if (nav != [self selectedNavigation]) {
+        return;
+    }
+    [nav setNavigationBarHidden:(root || full) animated:animated];
+    [self layoutChromeFor:vc animated:animated];
+}
+
+- (void)navigationController:(UINavigationController *)nav didShowViewController:(UIViewController *)vc
+                    animated:(BOOL)animated
+{
+    if (nav == [self selectedNavigation]) {
+        [self layoutChromeFor:vc animated:NO];
+    }
+}
+
+/* ---- notifications ---- */
+
+/* The mini player was tapped: the watch page of the current video opens on the selected tab. */
 - (void)miniPlayerTapped:(NSNotification *)note
 {
     UIViewController *top = [self topController];
@@ -151,25 +311,13 @@ static PTRootController *PTRootInstance = nil;
 
 - (void)languageChanged:(NSNotification *)note
 {
-    NSArray *titles = [NSArray arrayWithObjects:PTStr(@"tab.home"), PTStr(@"tab.search"), PTStr(@"tab.library"),
-                       PTStr(@"tab.settings"), nil];
-    NSUInteger i;
-    for (i = 0; i < [self.viewControllers count] && i < [titles count]; i++) {
-        UIViewController *vc = [self.viewControllers objectAtIndex:i];
-        vc.tabBarItem.title = [titles objectAtIndex:i];
-    }
+    [tabBar setNeedsDisplay];
 }
 
 /* Remote control: the lock screen and the headphone buttons reach the app through the first responder. */
 - (BOOL)canBecomeFirstResponder
 {
     return YES;
-}
-
-- (void)viewDidAppear:(BOOL)animated
-{
-    [super viewDidAppear:animated];
-    [self becomeFirstResponder];
 }
 
 - (void)remoteControlReceivedWithEvent:(UIEvent *)event

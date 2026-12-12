@@ -31,8 +31,16 @@ NSString *PTURLEncodeComponent(NSString *text);
 /* home (POST): seen is a list of video ids to move to the back; fresh asks for a new visitor. */
 - (PTNetToken *)homeSeen:(NSArray *)seenVideoIds fresh:(BOOL)fresh done:(PTAPIFeedBlock)done;
 
-/* continuation (POST): the next page of a feed. endpoint is the feed's "endpoint" ("browse" or "tv"). */
+/* continuation (POST): the next page of a feed. endpoint is the feed's "endpoint" ("browse", "tv" or "comments"). */
 - (PTNetToken *)continuation:(NSString *)token endpoint:(NSString *)endpoint done:(PTAPIFeedBlock)done;
+
+/* comments (POST): a page of comments as a feed of "comment" items (token: the watch page's commentsToken,
+ * or the continuation of the page before; the feed's endpoint is "comments"). */
+- (PTNetToken *)commentsPage:(NSString *)token done:(PTAPIFeedBlock)done;
+
+/* subsfeed (POST): the latest videos of up to 40 channels, newest first, as a feed of "video" items.
+ * channels: dictionaries with id, name and avatar (the local subscriptions). */
+- (PTNetToken *)subscriptionsFeed:(NSArray *)channels done:(PTAPIFeedBlock)done;
 
 /*
  * search (GET). filters may be nil; keys: sort (0 relevance, 1 rating, 2 upload date, 3 views),

@@ -74,11 +74,11 @@
     [head addSubview:metaLabel];
 
     playAllButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
-    playAllButton.frame = CGRectMake(12, 84, 296, 32);
-    playAllButton.backgroundColor = [PTTheme surface];
-    playAllButton.titleLabel.font = [UIFont boldSystemFontOfSize:14.0];
+    playAllButton.frame = CGRectMake(12, 84, 296, 36);
+    [playAllButton setBackgroundImage:[PTTheme pillWhite] forState:UIControlStateNormal];
+    playAllButton.titleLabel.font = [PTTheme pillFont];
     [playAllButton setTitle:PTStr(@"playlist.playAll") forState:UIControlStateNormal];
-    [playAllButton setTitleColor:[PTTheme text] forState:UIControlStateNormal];
+    [playAllButton setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
     [playAllButton addTarget:self action:@selector(playAllTapped) forControlEvents:UIControlEventTouchUpInside];
     [head addSubview:playAllButton];
 }

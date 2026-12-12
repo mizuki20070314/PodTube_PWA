@@ -112,7 +112,8 @@ static BOOL PTTitleMatches(NSString *title, NSString *a, NSString *b)
     [head addSubview:metaLabel];
 
     subscribeButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
-    subscribeButton.frame = CGRectMake(88, 62, 120, 30);
+    subscribeButton.frame = CGRectMake(88, 60, 132, 36);
+    subscribeButton.titleLabel.font = [PTTheme pillFont];
     subscribeButton.titleLabel.font = [UIFont boldSystemFontOfSize:14.0];
     [subscribeButton addTarget:self action:@selector(subscribeTapped) forControlEvents:UIControlEventTouchUpInside];
     [head addSubview:subscribeButton];
@@ -176,8 +177,8 @@ static BOOL PTTitleMatches(NSString *title, NSString *a, NSString *b)
     metaLabel.text = meta;
     on = [[PTLibrary shared] isSubscribed:channelId];
     [subscribeButton setTitle:(on ? PTStr(@"watch.subscribed") : PTStr(@"watch.subscribe")) forState:UIControlStateNormal];
-    [subscribeButton setTitleColor:(on ? [PTTheme secondaryText] : [PTTheme text]) forState:UIControlStateNormal];
-    subscribeButton.backgroundColor = on ? [PTTheme surfaceHigh] : [PTTheme red];
+    [subscribeButton setTitleColor:(on ? [PTTheme text] : [UIColor blackColor]) forState:UIControlStateNormal];
+    [subscribeButton setBackgroundImage:(on ? [PTTheme pillSurface] : [PTTheme pillWhite]) forState:UIControlStateNormal];
     segmentControl.selectedSegmentIndex = segment;
 }
 

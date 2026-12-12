@@ -1,67 +1,116 @@
 # PodTube for iPhone 3G: the user interface
 
-Phase 1 is audio only (see PLAN.md, decision 6). Everything here is Objective-C, MRC, iOS 4.2 APIs
-(no UIRefreshControl, UICollectionView, UIAppearance, NSJSONSerialization, object literals, ARC).
-The look follows the original app's dark theme (`podtube-ios12`, `Theme.swift`); the flows follow its
-screens. Video picture, PiP, AirPlay, iPad layouts, Shorts swiping, live chat, downloads and sign-in are
-left out.
+Phase 1 is audio only (see PLAN.md, decision 6), and phase 2 adds the video picture on the watch page. Everything
+here is Objective-C, MRC, iOS 4.2 APIs: no UIRefreshControl, UICollectionView, UIAppearance, UITabBarController
+containment, `viewDidLayoutSubviews`, `onTintColor`, NSJSONSerialization, object literals or ARC. The look follows
+the original app (`podtube-ios12`: `Theme.swift`, `Chrome.swift`, `Components.swift`, `WatchHeader.swift`,
+`LibraryViewController.swift`) as far as iOS 4 allows. The approximations are listed at the end.
+
+## Root screen: top bar, four tabs, tab bar
+
+`PTRootController` is a plain view controller (not a UITabBarController: iOS 4's tab bar cannot be themed). It
+lays out three things under the status bar (black, `UIStatusBarStyleBlackOpaque`):
+
+- the top bar, `PTTopBar` (44 points): the red play mark and the wordmark PodTube at the left; at the right the
+  cast-like icon (it opens the settings, there is no casting here; on the library tab it is the gear) and the
+  search icon (it pushes the search screen on the selected tab);
+- the selected tab's navigation controller (one per tab, `UINavigationController`, bar hidden on the root screen);
+- the tab bar, `PTTabBar` (49 points): ホーム / ショート / 登録チャンネル / マイページ, the original's icons, filled
+  when selected. A tap on the selected tab goes back to the top (or pops to the root screen).
+
+The mini player (`PTMiniPlayer`) sits above the tab bar. Tabs are swapped by hand: the old tab's top screen gets
+viewWillDisappear/viewDidDisappear, the new one viewWillAppear/viewDidAppear (`appearTop`).
+
+| Tab | Class | What it shows |
+|---|---|---|
+| 0 ホーム | `PTHomeController` | The server's home feed (`homeSeen:fresh:NO`, sending the last 50 watched ids as "seen"). Pull down to refresh, infinite scroll. |
+| 1 ショート | `PTShortsController` | The Shorts of the home feed (their shelves and the videos marked as Shorts), as tall 9:16 cards. A tap opens the normal watch page. Pages are asked for while the list is still empty. |
+| 2 登録チャンネル | `PTSubscriptionsController` | A strip of the subscribed channels' avatars (`PTStripView`, a tap opens the channel), and the latest videos of those channels (the server's `subsfeed`, newest first). Asked again when the set of channels changed. |
+| 3 マイページ | `PTLibraryController` | No sign-in. A profile block (ゲスト, "stored on this iPhone"), the watch history as a shelf of the 10 newest (150×84 thumbnails) with すべて表示, and four rows: 履歴 / 後で見る / 登録チャンネル (each a list screen) and 設定 (the settings). |
+
+A pushed screen (channel, playlist, comments, search, settings, a library list) shows its navigation bar with the
+back arrow and keeps the tab bar. The watch page is full screen: no top bar, no tab bar.
 
 ## Screens
 
-Tab bar (`PTRootController`, a `UITabBarController`): ホーム / 検索 / ライブラリ / 設定. Each tab is a
-`UINavigationController` with a black bar. Tapping the selected tab again pops to its root, or scrolls the
-list to the top.
-
 | Screen | Class | What it does |
 |---|---|---|
-| ホーム | `PTHomeController` | The server's home feed (`homeSeen:fresh:NO`, sending the last 50 watched ids as "seen"). Pull down to refresh (manual header, `PTPullHeader`), infinite scroll through the continuation. |
-| 検索 | `PTSearchController` | A search bar as the table header. Recent searches (last 20), then suggestions while typing (300 ms debounce), then results (videos, channels, playlists, paged). A pasted YouTube link opens its video, channel or playlist directly (`PTLinkParser`); `@handle` and `/c/` links are resolved on the server (`resolveURL`). |
-| ライブラリ | `PTLibraryController` | One list at a time, chosen by a segmented control: 履歴 (last 200, with a red resume line), 後で見る, チャンネル. Swipe to delete or 編集 to delete several; 消去 clears the list. Stored on the device (see below). |
-| 設定 | `PTSettingsController` | サーバー URL and アクセスキー (secure field; only "設定済み" is shown, never the key), 言語 (日本語 / English), コンテンツの地域, 映像を再生する (switch, default on: off = audio only), 画像キャッシュを消去, 視聴履歴を消去, 接続診断 (`PTSelfTest` step by step), version and build. Values set by `config.plist` are read-only. |
-| watch page | `PTWatchController` (pushed) | Artwork 320×180, transport: −10 s, play/pause (a spinner while loading or buffering), +10 s, a slider (seeks on release), elapsed and remaining times, inline status and errors with a retry button (アクセスキー → opens 設定; 端末の時刻 and bot check have their own text). Title, views · date, 後で見る, the channel row (avatar, name, subscribers; tap → channel page), the description (3 lines, 続き), a 次の動画を自動再生 switch, and 関連動画 (the rows). Tapping a related video plays it in this page. **Video (phase 2):** while this page shows its video and the phone can play it, the movie's picture covers the artwork (the same transport drives it, its own controls are off); 全画面 (bottom right) opens the movie full screen. When the picture is not available the artwork stays and a 音声のみ badge (top left) says so; tapping the badge tries the video again. The picture goes back to audio when the page leaves the screen or the app goes to the background (see docs/PLAN.md, "Playback"). |
-| channel page | `PTChannelController` (pushed) | Header (avatar, name, subscribers · video count, 登録 / 登録済み, which is local), a segmented control 動画 / 再生リスト, the rows of the tab (paged). |
-| playlist page | `PTPlaylistController` (pushed) | Title, owner · count, すべて再生 (the videos loaded so far become the queue), the rows (a tapped video opens its watch page with the playlist, so the queue continues). |
-| mini player | `PTMiniPlayer` | 44-point bar above the tab bar while audio is loaded and no watch page is on screen: thumbnail, title, play/pause, close. Tapping the bar opens the watch page of the current video. |
+| video cards | `PTRowView`, `PTRowCell` | One opaque view draws each row. A video is a full-width card: the 320×180 thumbnail (duration box, LIVE in red, red progress line), the channel's avatar (36 points, round), the title (two lines), the meta line (channel · views · age) and a ⋮ button. A Short is a tall card (96×171 thumbnail, the title beside it). |
+| card menu | `PTFeedController` | ⋮ opens an action sheet: 後で見る (or 後で見るから削除), and 共有（リンクをコピー） (copies the watch link, with a short confirmation). |
+| search | `PTSearchController` | A search bar as the table header. Recent searches, suggestions while typing, then results (videos, channels, playlists, paged). A pasted YouTube link opens its video, channel or playlist directly (`PTLinkParser`). |
+| watch page | `PTWatchController` (pushed) | See "Watch page" below. |
+| comments | `PTCommentsController` (pushed) | The comments of the video, paged (continuation). A comment: avatar, author · age, the text (6 lines at most), likes and replies. Opened from the comments card. |
+| channel | `PTChannelController` (pushed) | Header (avatar, name, subscribers · videos), the 登録チャンネル pill (white; 登録済み grey; local), a segmented control 動画 / 再生リスト, the rows of the tab (paged). |
+| playlist | `PTPlaylistController` (pushed) | Title, owner · count, a white すべて再生 pill (the videos loaded so far become the queue), the rows. |
+| library list | `PTLibraryListController` (pushed) | 履歴, 後で見る or 登録チャンネル from マイページ. 編集 deletes several; swipe deletes one; 消去 (the last row) clears the list. |
+| settings | `PTSettingsController` (pushed) | サーバー URL and アクセスキー (secure field; only "設定済み" is shown, never the key), 言語, コンテンツの地域, 映像を再生する (a red `PTToggle`, default on: off = audio only), the cache and history clearing, 接続診断 (`PTSelfTest`), version and build. |
+| mini player | `PTMiniPlayer` | 44-point bar above the tab bar while audio is loaded and no watch page is on screen: thumbnail, title, play/pause, close. A tap opens the watch page of the current video. |
 
-Rows (`PTRowCell` / `PTRowView`, model `PTListRow`): one opaque view draws everything (no UILabels, no
-shadows, no masks). Videos and playlists: 120×68 thumbnail with the duration box (LIVE in red), title (2
-lines), meta line (channel · views · age). Channels: 48×48 avatar, name, subscribers. Search suggestions
-and recent searches: a text row with an arrow or a clock. Feed text items: a section header.
+## Watch page
+
+The page follows the original's watch page (screenshots in the original's docs/screens.jpg), top to bottom:
+
+1. **The video** (320×180, on top; `PTPlayer` places the movie's view there while the video plays, else the
+   artwork). Over it: a chevron-down at the top left (leaves the page), a 音声のみ badge at the top right when the
+   video is wanted but not playing (tap: try the video again), the play/pause and the ±10 s buttons in the middle,
+   and a dark band at the foot with the time (1:05 / 3:33) and the red seek bar (`PTSeekBar`, drawn; it seeks on
+   release). 全画面 (fullscreen) at the band's right while the picture shows.
+2. Status (an error, a retry or the settings button) when there is one.
+3. **Title** (bold 17, two lines), then the **meta line** (views · date) and もっと見る / 閉じる (opens the
+   description under the meta line).
+4. **Pills** in a row (it scrolls sideways): 👍 likes count and 👎 (one pill; shown, not changed: the app has no
+   sign-in), 共有 (copies the watch link, with a confirmation), 後で見る / 後で見る済み (the watch-later list).
+5. **Channel row**: avatar, name, subscribers, and the **チャンネル登録** pill (white, black text) which becomes
+   登録済み (grey) when subscribed. Both are local (`PTLibrary`). A tap on the row opens the channel page.
+6. **Comments card** (when the video has comments): コメント and the count, the first comment (avatar, two
+   lines), a chevron. A tap opens the comments screen. The first comment is one request (the watch page's
+   comments token).
+7. **次の動画** (bold 16) with 自動再生 and a red `PTToggle` (autoplay, the same setting as before).
+8. **The related videos** as cards (a tap plays the video in this page).
+
+The page's audio and video are the same `PTPlayer` as before: the picture is used only while this page shows its
+video; leaving the page (or the app going to the background) returns to audio. `PTNowPlaying` still owns the
+queue, the up-next list and the history.
 
 ## Navigation
 
 ```
-tab: ホーム / 検索 / ライブラリ / 設定  (UINavigationController each)
-  list row, video   -> watch page (pushed; the tab bar is hidden there)
-  list row, channel -> channel page (pushed)
-  list row, playlist-> playlist page (pushed)
-  watch page, related video -> plays in the same page
-  watch page, channel row   -> channel page
-  watch page, status "設定を開く" -> settings (pushed)
-mini player (watch page not visible) -> tap -> watch page of the current video
+root: top bar + tab bar; tabs 0-3 (see the table above)
+  video card          -> watch page (pushed, full screen)
+  channel avatar/row  -> channel page (pushed)
+  playlist row        -> playlist page (pushed)
+  ⋮ on a card         -> action sheet (later, copy link)
+  search icon         -> search (pushed on the selected tab)
+  cast icon / gear    -> settings (pushed)
+  マイページ: history shelf -> watch page; すべて表示 and 履歴 -> history list;
+              後で見る -> watch-later list; 登録チャンネル -> channel list; 設定 -> settings
+  watch page: chevron -> back; comments card -> comments; channel row -> channel page;
+              related card -> plays here
+  mini player (watch page not on screen) -> tap -> watch page of the current video
 ```
-
-The watch page's audio is `PTAudioPlayer` (one shared player) driven by `PTNowPlaying`, which also owns:
-the queue (a playlist), the up-next list (the related videos), autoplay (when a video finishes, the next
-one plays, default on), the resume position, the history entry of a video that starts, and the remote
-control (lock screen and headphones: play, pause, toggle, next, previous).
 
 ## Storage
 
-Plists in `…/Library/Application Support/com.podtube.iphone3g/` (`PTLibrary`): `history.plist`,
-`watchlater.plist`, `channels.plist`. The app is not sandboxed (installed in `/Applications`), so the
-path is the user's Application Support folder. The bundle is never written to. The access key stays in
-PTSettings (NSUserDefaults, or the provisioning file).
+Plists in `…/Library/Application Support/com.podtube.iphone3g/` (`PTLibrary`): `history.plist`, `watchlater.plist`,
+`channels.plist` (the subscribed channels: id, name, avatar). The app is not sandboxed (installed in
+`/Applications`), so the path is the user's Application Support folder. The bundle is never written to. The access
+key stays in PTSettings (NSUserDefaults, or the provisioning file).
 
 ## Memory and performance
 
-- At most 200 rows per list (`PT_FEED_MAX_ROWS`). After that the list stops loading more and says so;
-  pull to start over.
-- Images are requested only for visible rows, and only when the table has stopped moving. Requests for
-  rows that scroll away are cancelled. Thumbnails are 120×68 (watch artwork 320×180, avatars 48×48,
-  rounded once).
-- Memory warnings: `PTAppDelegate` purges the image cache and the icon cache, closes idle connections,
-  and each list releases its views in `viewDidUnload` (its rows stay until replaced).
+- Full-width thumbnails are decoded at exactly 320×180 (PTImageCache), Shorts at 96×171, the card avatars at 36,
+  the comment avatars at 32, the channel avatars at 48, the strips' thumbnails at 150×84 and avatars at 56. All
+  are opaque bitmaps; the cell draws its text in drawRect: (no UILabels, no shadows, no masks, no cornerRadius on
+  scrolling content). The pills and the card backgrounds are stretchable images made once (`PTTheme pillWhite`,
+  `pillSurface`, `cardSurface`).
+- Images are requested only for visible rows, and only while the table is not moving. A request for a row that
+  scrolls away is cancelled. A card's thumbnail is 230 KB decoded, so the rows more than 8 rows beyond the screen
+  drop their thumbnail and avatar as the list scrolls (`releaseFarImages`); they are asked for again when they
+  come back. The PTImageCache memory cache stays at about 3 MB.
+- At most 200 rows per list (`PT_FEED_MAX_ROWS`). After that the list stops loading more and says so; pull to
+  start over.
+- Memory warnings: `PTAppDelegate` purges the image cache and the icon cache, closes idle connections, and each
+  list releases its views in `viewDidUnload` (its rows stay until replaced).
 - The table keeps a 44-point bottom inset while the mini player shows.
 
 ## Debug control (device tests)
@@ -80,10 +129,12 @@ one argument). Results go to the log as `PTCTL …` (`syslog --grep PTCTL`) and 
 | Command | Effect |
 |---|---|
 | `shot NAME` | the key window, rendered with `renderInContext:` at 320×480, to `shots/NAME.png` |
-| `tab N` | select tab 0–3 |
+| `tab N` | select tab 0–3: 0 ホーム, 1 ショート, 2 登録チャンネル, 3 マイページ |
 | `open watch ID` | push the watch page of a video (it plays) |
 | `open channel ID` / `open playlist ID` | push a channel or playlist page |
-| `open search TEXT` | select the search tab and search (or open the link) |
+| `open search TEXT` | push the search screen on the selected tab and search (or open the link) |
+| `open settings` | push the settings on the selected tab |
+| `open list history\|later\|channels` | push a library list (the menu of マイページ) |
 | `back` | pop the selected tab once |
 | `scroll DY` | scroll the top-most visible scroll view by DY points |
 | `tap ROW` | select row ROW of the visible table (section 0) |
@@ -115,18 +166,48 @@ running). It deletes its own unread command files on timeout.
 
 ## Tour for a device check
 
-The orchestrator can walk every screen with:
+The orchestrator can walk every screen with (the tour starts from a fresh launch, on the home tab):
 
 ```
 ctl.py tab 0 --shot 01-home
 ctl.py scroll 600 --shot 02-home-scrolled
-ctl.py tab 1 --shot 03-search
-ctl.py open search 猫 --shot 04-search-results
-ctl.py open watch <videoId> --shot 05-watch
+ctl.py tab 1 --shot 03-shorts
+ctl.py tab 2 --shot 04-subscriptions
+ctl.py tab 3 --shot 05-library
+ctl.py open list history --shot 06-history-list
+ctl.py back
+ctl.py open list later --shot 07-watch-later
+ctl.py back
+ctl.py open settings --shot 08-settings
+ctl.py back
+ctl.py open search 猫 --shot 09-search-results
+ctl.py back
+ctl.py tab 0
+ctl.py open watch <videoId> --shot 10-watch
+ctl.py scroll 500 --shot 11-watch-scrolled
 ctl.py state
 ctl.py back
-ctl.py tab 2 --shot 06-library
-ctl.py tab 3 --shot 07-settings
-ctl.py open channel <channelId> --shot 08-channel
-ctl.py open playlist <playlistId> --shot 09-playlist
+ctl.py open channel <channelId> --shot 12-channel
+ctl.py back
+ctl.py open playlist <playlistId> --shot 13-playlist
+ctl.py back
 ```
+
+## Approximations (iOS 4 and the 3G)
+
+- **Chips** (すべて / 音楽 / ゲーム …) are not shown: the server's home response has no chips, so the row is
+  left out (the original reads them from YouTube). A server change would be needed.
+- **Fonts**: iOS 4 has no medium weight, so titles are bold 14 (cards) and the Japanese text uses the system
+  face (Hiragino W3/W6), not the original's 15 medium.
+- **Likes and the dislike**: the counts are shown, the buttons do nothing (no sign-in). 共有 copies the link instead
+  of opening the share sheet (UIActivityViewController is iOS 6).
+- **Downloads and sign-in** are not in this app (phase 1-2 scope).
+- **Cast**: the cast-like icon opens the settings (no AirPlay/route picker on this app).
+- **Shorts** are a list of tall cards, not the full-screen swipe feed (the 3G cannot swipe-play them well). A
+  tap plays the Short on the normal watch page.
+- **Pulled screens** use the system navigation bar (a black bar with the back arrow) instead of the original's
+  custom one: iOS 4 has no barTintColor and no bar background images. The root's top bar is the custom one.
+- **Switches** are drawn (`PTToggle`, red); the segmented controls of the channel and the settings stay the iOS 4
+  style (no tint on iOS 4).
+- **The seek bar** is drawn (`PTSeekBar`): the iOS 4 slider cannot be tinted red.
+- **Comments** show the first page on the card (one request) and the list pages after that (continuation).

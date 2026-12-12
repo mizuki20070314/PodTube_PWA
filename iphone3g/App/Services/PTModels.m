@@ -106,9 +106,41 @@ static NSString *PTText(NSDictionary *d, NSString *key)
 
 @end
 
+@implementation PTComment
+
+@synthesize commentId, author, avatar, text, published, likes, isOwner, isPinned, replyCount;
+
++ (PTComment *)commentWithDictionary:(NSDictionary *)dict
+{
+    PTComment *c = [[[PTComment alloc] init] autorelease];
+    c.commentId = PTText(dict, @"id");
+    c.author = PTText(dict, @"author");
+    c.avatar = PTText(dict, @"avatar");
+    c.text = PTText(dict, @"text");
+    c.published = PTText(dict, @"published");
+    c.likes = PTText(dict, @"likes");
+    c.isOwner = [dict pt_bool:@"isOwner"];
+    c.isPinned = [dict pt_bool:@"isPinned"];
+    c.replyCount = [dict pt_int:@"replyCount"];
+    return c;
+}
+
+- (void)dealloc
+{
+    [commentId release];
+    [author release];
+    [avatar release];
+    [text release];
+    [published release];
+    [likes release];
+    [super dealloc];
+}
+
+@end
+
 @implementation PTFeedItem
 
-@synthesize type, video, channel, playlist, videos, text;
+@synthesize type, video, channel, playlist, videos, text, comment;
 
 + (PTFeedItem *)itemWithDictionary:(NSDictionary *)dict
 {
@@ -121,6 +153,10 @@ static NSString *PTText(NSDictionary *d, NSString *key)
     NSDictionary *v = [dict pt_dict:@"video"];
     if (v != nil) {
         item.video = [PTVideo videoWithDictionary:v];
+    }
+    NSDictionary *cm = [dict pt_dict:@"comment"];
+    if (cm != nil) {
+        item.comment = [PTComment commentWithDictionary:cm];
     }
     NSDictionary *c = [dict pt_dict:@"channel"];
     if (c != nil) {
@@ -153,6 +189,7 @@ static NSString *PTText(NSDictionary *d, NSString *key)
     [playlist release];
     [videos release];
     [text release];
+    [comment release];
     [super dealloc];
 }
 

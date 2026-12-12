@@ -344,6 +344,38 @@ static void PTColorKey(UIColor *color, NSMutableString *key)
     }
 }
 
+/* The Shorts glyph: a portrait rounded rectangle with a play triangle (the original's Icons.swift drawShorts,
+ * on a 24-unit grid). Outlined, or filled with the triangle cut out. */
+static UIImage *PTShortsImage(CGFloat size, UIColor *color, BOOL filled)
+{
+    CGFloat u = size / 24.0;
+    UIBezierPath *body = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(5.5 * u, 2.5 * u, 13 * u, 19 * u)
+                                                    cornerRadius:4 * u];
+    UIBezierPath *tri = [UIBezierPath bezierPath];
+    UIImage *image;
+
+    [tri moveToPoint:CGPointMake(10 * u, 8.5 * u)];
+    [tri addLineToPoint:CGPointMake(10 * u, 15.5 * u)];
+    [tri addLineToPoint:CGPointMake(16 * u, 12 * u)];
+    [tri closePath];
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(size, size), NO, 1.0);
+    [color setFill];
+    [color setStroke];
+    if (filled) {
+        [body fill];
+        CGContextSetBlendMode(UIGraphicsGetCurrentContext(), kCGBlendModeClear);
+        [tri fill];
+        CGContextSetBlendMode(UIGraphicsGetCurrentContext(), kCGBlendModeNormal);
+    } else {
+        body.lineWidth = 2 * u;
+        [body stroke];
+        [tri fill];
+    }
+    image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+
 @implementation PTIcon
 
 + (UIImage *)imageNamed:(NSString *)name size:(CGFloat)size color:(UIColor *)color
@@ -357,6 +389,24 @@ static void PTColorKey(UIColor *color, NSMutableString *key)
 
     if (name == nil || size <= 0) {
         return nil;
+    }
+    if ([name isEqualToString:@"shorts"] || [name isEqualToString:@"shorts_outline"]) {
+        if (color == nil) {
+            color = [UIColor whiteColor];
+        }
+        key = [NSMutableString stringWithFormat:@"%@|%d|", name, (int)size];
+        PTColorKey(color, key);
+        cached = [PTIconCache() objectForKey:key];
+        if (cached == nil) {
+            cached = PTShortsImage(size, color, [name isEqualToString:@"shorts"]);
+            if (cached != nil) {
+                if ([PTIconCache() count] >= PT_ICON_CACHE_MAX) {
+                    [PTIconCache() removeAllObjects];
+                }
+                [PTIconCache() setObject:cached forKey:key];
+            }
+        }
+        return cached;
     }
     d = PTIconPath(name);
     if (d == NULL) {

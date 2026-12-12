@@ -7,6 +7,10 @@
 
 @interface PTRouter : NSObject
 
+/* Pushes vc on the navigation controller of from. The router takes ownership: pass a new (alloc/init) controller,
+ * which is released here once the navigation controller holds it (nothing happens when from has no navigation). */
++ (void)pushController:(UIViewController *)vc from:(UIViewController *)from;
+
 /* A watch page for a video. entry: id, title, channel, channelId, thumb, duration (and pos for history).
  * playlistId is the playlist the video came from (nil when none). */
 + (void)openWatchEntry:(NSDictionary *)entry playlistId:(NSString *)playlistId from:(UIViewController *)from;

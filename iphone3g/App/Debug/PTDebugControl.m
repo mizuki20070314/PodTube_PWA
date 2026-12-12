@@ -15,6 +15,8 @@
 #import "../UI/PTRootController.h"
 #import "../UI/PTRouter.h"
 #import "../UI/PTSearchController.h"
+#import "../UI/PTSettingsController.h"
+#import "../UI/PTLibraryListController.h"
 #import "../UI/PTFeedController.h"
 
 #define PT_CTL_BASE @"/var/mobile/Library/com.podtube.iphone3g"
@@ -279,9 +281,9 @@
         if (n >= 0 && n < 4) {
             [PTRootController shared].selectedIndex = (NSUInteger)n;
         }
-    } else if ([cmd isEqualToString:@"open"] && [w count] > 2) {
+    } else if ([cmd isEqualToString:@"open"] && [w count] > 1) {
         NSString *kind = [w objectAtIndex:1];
-        NSString *arg = [self restFrom:w index:2];
+        NSString *arg = ([w count] > 2) ? [self restFrom:w index:2] : @"";
         UIViewController *from = [self top];
         if ([kind isEqualToString:@"watch"]) {
             NSDictionary *e = [PTNowPlaying entryForVideoId:arg title:@"" channel:@"" channelId:@""
@@ -293,11 +295,23 @@
         } else if ([kind isEqualToString:@"playlist"]) {
             [PTRouter openPlaylistId:arg title:nil from:from];
         } else if ([kind isEqualToString:@"search"]) {
-            [PTRootController shared].selectedIndex = 1;
-            id root = [[[PTRootController shared] selectedNavigation].viewControllers objectAtIndex:0];
-            if ([root isKindOfClass:[PTSearchController class]]) {
-                [(PTSearchController *)root submit:arg];
+            /* the search screen is pushed on the selected tab (as the top bar's search icon does) */
+            PTSearchController *s = [[PTSearchController alloc] init];
+            [s autorelease];
+            [PTRouter pushController:[s retain] from:from];
+            [s submit:arg];
+        } else if ([kind isEqualToString:@"settings"]) {
+            /* the settings are pushed on the selected tab (the gear on the library tab, or the top bar's icon) */
+            [PTRouter pushController:[[PTSettingsController alloc] init] from:from];
+        } else if ([kind isEqualToString:@"list"]) {
+            /* a library list of the library tab's menu: history, later (watch later) or channels */
+            PTLibraryList which = PTLibraryHistory;
+            if ([arg isEqualToString:@"later"]) {
+                which = PTLibraryWatchLater;
+            } else if ([arg isEqualToString:@"channels"]) {
+                which = PTLibraryChannels;
             }
+            [PTRouter pushController:[[PTLibraryListController alloc] initWithList:which] from:from];
         }
     } else if ([cmd isEqualToString:@"back"]) {
         if (nav != nil && [nav.viewControllers count] > 1) {

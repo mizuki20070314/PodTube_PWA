@@ -30,6 +30,10 @@ NEEDED = [
     "visibility", "schedule", "verified", "live_tv", "shuffle", "repeat", "tune",
     # settings and states
     "language", "storage", "cloud_off", "notifications_outline", "person", "lock", "info_outline",
+    # top bar, watch page and comments (the cast icon is drawn as "airplay")
+    "airplay", "thumb_up", "thumb_up_outline", "thumb_down", "thumb_down_outline", "share_outline",
+    "playlist_add", "fullscreen", "fullscreen_exit", "content_copy", "comment_outline",
+    "account_circle_outline", "chevron_left",
 ]
 
 PATH_CHARS = re.compile(r"[MmLlHhVvCcSsQqTtAaZz0-9.,+\-eE \t]*")
