@@ -223,6 +223,9 @@ def _reconcile(sdir):
         return "running"
     st = "done" if "#EXT-X-ENDLIST" in _playlist(sdir) else "failed"
     _write(os.path.join(sdir, "state"), st)
+    # the shell wrapper prints "bl: pipeline exit N" last (137 = killed): kept in the log for the next time
+    m = re.findall(r"bl: pipeline exit (\d+)", _read(os.path.join(sdir, "ffmpeg.log")) or "")
+    config.log("bl %s %s exit %s" % (st, os.path.basename(sdir)[:4], m[-1] if m else "?"))
     return st
 
 
