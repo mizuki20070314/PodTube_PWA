@@ -38,6 +38,17 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.podtube.iphone3g</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>podtube3g</string>
+			</array>
+		</dict>
+	</array>
 	<key>UIDeviceFamily</key>
 	<array>
 		<integer>1</integer>
