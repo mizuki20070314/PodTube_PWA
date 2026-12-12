@@ -3,7 +3,7 @@
  */
 #import "PTMiniPlayer.h"
 
-#import "../Services/PTAudioPlayer.h"
+#import "../Services/PTPlayer.h"
 #import "../Services/PTImageCache.h"
 #import "../Services/PTNet.h"
 #import "PTIcon.h"
@@ -105,7 +105,7 @@ CGFloat PTMiniPlayerInset(void)
         [self addGestureRecognizer:tap];
 
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
-        [nc addObserver:self selector:@selector(sourceChanged:) name:PTAudioPlayerStateChangedNotification object:nil];
+        [nc addObserver:self selector:@selector(sourceChanged:) name:PTPlayerStateChangedNotification object:nil];
         [nc addObserver:self selector:@selector(sourceChanged:) name:PTNowPlayingChangedNotification object:nil];
     }
     return self;
@@ -132,7 +132,7 @@ CGFloat PTMiniPlayerInset(void)
 
 - (void)refresh
 {
-    PTAudioPlayer *a = [PTAudioPlayer shared];
+    PTPlayer *a = [PTPlayer shared];
     NSDictionary *cur = [[PTNowPlaying shared] current];
     BOOL show = (a.state != PTAudioStateIdle) && (cur != nil) && PTWatchPagesShown == 0;
     BOOL nowPlaying = (a.state == PTAudioStatePlaying || a.state == PTAudioStateBuffering
@@ -183,7 +183,7 @@ CGFloat PTMiniPlayerInset(void)
 
 - (void)playTapped
 {
-    [[PTAudioPlayer shared] togglePlayPause];
+    [[PTPlayer shared] togglePlayPause];
 }
 
 - (void)closeTapped

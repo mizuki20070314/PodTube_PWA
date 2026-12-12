@@ -7,6 +7,7 @@
 
 #import "../Library/PTLibrary.h"
 #import "../Services/PTImageCache.h"
+#import "../Services/PTPlayer.h"
 #import "../Services/PTSettings.h"
 #import "PTStrings.h"
 #import "PTTheme.h"
@@ -316,7 +317,7 @@ static NSArray *PTRegions(void)
     switch (section) {
         case PTSetSectionServer:
             return [self diagnosticsRow] + 1;
-        case PTSetSectionDisplay: return 2;
+        case PTSetSectionDisplay: return 3;
         case PTSetSectionData: return 2;
         case PTSetSectionDiagnostics: return (NSInteger)[results count];
         default: return 5;
@@ -394,6 +395,15 @@ static NSArray *PTRegions(void)
                 c.accessoryView = languageControl;
                 return c;
             }
+            if (ip.row == 2) {
+                /* the video switch: the switch is autoreleased by its cell, which owns it */
+                UITableViewCell *vc = [self plainCell:PTStr(@"settings.video") value:nil];
+                UISwitch *sw = [[[UISwitch alloc] init] autorelease];
+                sw.on = [[PTSettings shared] videoEnabled];
+                [sw addTarget:self action:@selector(videoSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+                vc.accessoryView = sw;
+                return vc;
+            }
             return [self plainCell:PTStr(@"settings.region") value:[[PTSettings shared] region]];
         case PTSetSectionData:
             if (ip.row == 0) {
@@ -422,6 +432,12 @@ static NSArray *PTRegions(void)
                 }
             }
     }
+}
+
+- (void)videoSwitchChanged:(UISwitch *)sw
+{
+    [[PTSettings shared] setVideoEnabled:sw.on];
+    [[PTPlayer shared] settingsChanged];
 }
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip

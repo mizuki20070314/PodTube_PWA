@@ -6,6 +6,7 @@
  *   PTNetLaneAPI    the server's JSON API (api.cgi)
  *   PTNetLaneImage  thumbnails and avatars
  *   PTNetLaneMedia  HLS playlists and audio segments
+ *   PTNetLaneVideo  the YouTube player response for the video picture (pt_yt, www.youtube.com)
  * A lane runs its jobs one at a time, in order. A task runs on the lane's thread and returns
  * an object (or sets *error); the done block runs on the main thread with that result. A
  * cancelled token never calls its done block. Nothing here uses NSURLConnection: all
@@ -16,7 +17,8 @@
 typedef enum {
     PTNetLaneAPI = 0,
     PTNetLaneImage = 1,
-    PTNetLaneMedia = 2
+    PTNetLaneMedia = 2,
+    PTNetLaneVideo = 3
 } PTNetLane;
 
 @class PTNetSession;
@@ -60,6 +62,10 @@ typedef void (^PTNetDone)(id result, NSError *error);
 
 /* YES once the caller cancelled the request: a task should stop early. */
 - (BOOL)isCancelled;
+
+/* The lane's pt_http_client (a pt_http_client *, as void *), for C code that runs inside a task on this
+ * lane's thread (pt_yt). Valid only inside the task; never keep it. */
+- (void *)cHTTPClient;
 
 @end
 

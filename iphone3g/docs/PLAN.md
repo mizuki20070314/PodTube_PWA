@@ -274,6 +274,57 @@ Verification so far:
 - The Objective-C layer has not run on a device yet. Device run: `python -I tools\dev.py syslog --grep PTSELFTEST`
   after installing and provisioning `config.plist`.
 
+## Playback: the video picture (phase 2, started 2026-12-12)
+
+What is built (see the files in `App/Core/pt_yt.*`, `pt_proxy.*`, `pt_thread.*`, `App/Services/PTPlayer`, `PTVideoPlayer`, `PTVideoResolver`, `PTVideoProxy`):
+
+- **Resolve** (`pt_yt`, on PTNet lane `PTNetLaneVideo`): visitor id (VISIONOS identity, cached 14 days in
+  NSUserDefaults), then the InnerTube `player` call with the **ANDROID_VR** identity (clientVersion
+  `1.65.10`, overridable from the provisioning file as `androidVrVersion`). Its `formats` carry a plain
+  URL for **itag 18** (`video/mp4; codecs="avc1.42001E, mp4a.40.2"`, 640x360, progressive). A LOGIN_REQUIRED
+  answer renews the visitor once. Verified live on the PC: `VWMOAdnXKsw` and `2exWEKrUjro` resolve to itag 18.
+- **Relay** (`pt_proxy`): a listener on 127.0.0.1 (ephemeral port). `GET/HEAD /v/<32 hex>.mp4` fetches the
+  registered googlevideo URL over TLS with pt_http, forwards the client's single byte Range, and relays
+  the upstream status and Content-Range. Streams in chunks of at most 64 KB. The player closing the
+  socket aborts the upstream transfer. Upstream 403/404 are relayed as is; a failed connection gives 502
+  (504 on timeout). At most 8 connections; more get 503. One thread and one pt_http_client per connection.
+- **Movie**: `MPMoviePlayerController` on `http://127.0.0.1:<port>/v/<token>.mp4`, with
+  `controlStyle = None` (the watch page has its own transport), `useApplicationAudioSession = YES`,
+  `movieSourceType = File`. Only iOS 2.0 to 3.2 members are used (checked against the 4.3 SDK header:
+  (checked against the 4.3 SDK header). Not used, because they are iOS 4.0 to 6.0 members that the 4.2.1
+  runtime may lack: `readyForDisplay` (6.0), `allowsAirPlay`, `accessLog`, `errorLog` (4.3), `timedMetadata` (4.0).
+- **PTPlayer** (the facade every screen uses): one state machine over two backends. Video is wanted only
+  for the video the watch page on screen shows, with the Settings switch on, in the foreground. Otherwise
+  it is audio (PTAudioPlayer, the HLS relay). Only one backend runs at a time. States are PTAudioState
+  values for both. Rules:
+  - the video falls back to audio at the same position when: the resolve fails, the stream has no
+    itag 18 or no contentLength, the movie reports an error (before or after its first frame), no first
+    frame in 40 s, the proxy answered 4xx/5xx after the movie started, or the movie stalls for 20 s;
+  - the watch page leaving the screen moves the video to audio (the mini player shows it);
+  - going to the background moves the video to audio and starts a background task so that the audio can
+    start (UIBackgroundModes audio; **not verified on the device**). Coming back to the foreground
+    returns to video if the video was playing and its page is on screen;
+  - a switch from audio to video keeps the audio's pause state.
+- Settings: `映像を再生する` (default ON, NSUserDefaults `PTVideoEnabled`). Debug: `videomode on|off`,
+  `fullscreen on|off`, and `state.json` has a `video` section (mode, movie states, proxy counters, the last
+  fallback reason).
+
+**Measured limit (2026-12-12, must be decided before the video is useful):** googlevideo serves the itag 18
+URL by range only for about the first minute of the media. Measured on two videos with curl and the host
+test: sequential 64 KB ranges are answered 206 up to about 5.3 MB of a 240 MB file (`VWMOAdnXKsw`, 2700 s;
+about 60 s) and up to about 1.46 MB of a 13.9 MB file (`2exWEKrUjro`, 587 s; about 62 s), then 403 for every
+later range, for the rest of the window. Open-ended ranges (`bytes=N-`) get 403 even at 1 MB. A 20 s pause, a
+different User-Agent (ANDROID_VR's), a `cpn` parameter, a Referer/Origin, HTTP/1.1, and a `range` query
+parameter do not change it. The ANDROID client (3) returned 400 for the same request, so it was not usable
+in the test. So: the proxy works and relays the 403 truthfully; the phone can show the first minute of
+any video through this route, and then the fallback takes over with the audio. Full-length video needs
+another source of the picture (another client identity that serves ranges beyond the window, or a
+different format). Not decided; that is the orchestrator's call.
+
+Unverified until the device runs it: that MPMoviePlayerController reads `http://127.0.0.1` through the
+proxy on iOS 4.2.1 (its requests, Range use, and what it does with a 403 mid-play), the background switch,
+the fullscreen transition, and the fallback timings.
+
 ## UI (App/UI, App/Library, App/Debug)
 
 Full description: `docs/UI.md` (screens, navigation, storage, memory rules, the debug control and its commands).

@@ -7,7 +7,7 @@
 #include <mach/mach.h>
 
 #import "../Services/PTAPI.h"
-#import "../Services/PTAudioPlayer.h"
+#import "../Services/PTPlayer.h"
 #import "../Services/PTJSON.h"
 #import "../Services/PTSettings.h"
 #import "../UI/PTListRow.h"
@@ -221,7 +221,7 @@
 {
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
     NSMutableArray *stack = [NSMutableArray array];
-    PTAudioPlayer *a = [PTAudioPlayer shared];
+    PTPlayer *a = [PTPlayer shared];
     UINavigationController *nav = [[PTRootController shared] selectedNavigation];
     UIScrollView *scroll = [self visibleScroll];
     NSMutableDictionary *audio = [NSMutableDictionary dictionary];
@@ -241,6 +241,7 @@
     [audio setObject:(a.error != nil ? [NSString stringWithFormat:@"%@ %ld", [a.error domain], (long)[a.error code]] : @"")
               forKey:@"error"];
     [d setObject:audio forKey:@"audio"];
+    [d setObject:[a debugInfo] forKey:@"video"];     /* mode, movie states, proxy counters, last fallback */
     [d setObject:(cur != nil ? cur : [NSDictionary dictionary]) forKey:@"now"];
     [d setObject:[NSNumber numberWithUnsignedInteger:[self residentKB]] forKey:@"rssKB"];
     if ([scroll isKindOfClass:[UITableView class]]) {
@@ -318,11 +319,16 @@
             NSLog(@"PTCTL tap: no row %ld", (long)row);
         }
     } else if ([cmd isEqualToString:@"play"]) {
-        [[PTAudioPlayer shared] play];
+        [[PTPlayer shared] play];
     } else if ([cmd isEqualToString:@"pause"]) {
-        [[PTAudioPlayer shared] pause];
+        [[PTPlayer shared] pause];
     } else if ([cmd isEqualToString:@"seek"] && [w count] > 1) {
-        [[PTAudioPlayer shared] seekToTime:[[w objectAtIndex:1] doubleValue]];
+        [[PTPlayer shared] seekToTime:[[w objectAtIndex:1] doubleValue]];
+    } else if ([cmd isEqualToString:@"videomode"] && [w count] > 1) {
+        [[PTSettings shared] setVideoEnabled:[[w objectAtIndex:1] isEqualToString:@"on"]];
+        [[PTPlayer shared] settingsChanged];
+    } else if ([cmd isEqualToString:@"fullscreen"] && [w count] > 1) {
+        [[PTPlayer shared] setFullscreen:[[w objectAtIndex:1] isEqualToString:@"on"]];
     } else if ([cmd isEqualToString:@"state"]) {
         [self writeState];
     } else {

@@ -1,0 +1,46 @@
+/*
+ * PTVideoPlayer -- one MPMoviePlayerController for one stream (the local proxy's URL). Embedded controls
+ * are off: the watch page has its own transport. MRC, iOS 4.2.
+ *
+ * Only iOS 2.0 to 3.2 members are used (checked against the 4.3 SDK header): no readyForDisplay, no
+ * allowsAirPlay, no accessLog. useApplicationAudioSession is YES, so the movie shares the app's audio session.
+ * Main thread only. The delegate is not retained.
+ */
+#import <Foundation/Foundation.h>
+#import <MediaPlayer/MediaPlayer.h>
+
+@class PTVideoPlayer;
+
+@protocol PTVideoPlayerDelegate <NSObject>
+@optional
+/* The playback or the load state changed (also the duration and natural size becoming known). */
+- (void)videoPlayerStateChanged:(PTVideoPlayer *)player;
+/* Playback ended. failed is YES when the movie stopped with an error. */
+- (void)videoPlayerFinished:(PTVideoPlayer *)player failed:(BOOL)failed;
+@end
+
+@interface PTVideoPlayer : NSObject
+
+- (id)initWithURL:(NSURL *)url;
+
+@property (nonatomic, assign) id<PTVideoPlayerDelegate> delegate;
+
+/* The movie's view. The owner places it (and removes it: -stop does that too). */
+@property (nonatomic, readonly) UIView *view;
+
+@property (nonatomic, readonly) MPMoviePlaybackState playbackState;
+@property (nonatomic, readonly) MPMovieLoadState loadState;
+@property (nonatomic, readonly) NSTimeInterval currentTime;
+@property (nonatomic, readonly) NSTimeInterval duration;
+@property (nonatomic, readonly) NSTimeInterval playableDuration;
+@property (nonatomic, readonly) CGSize naturalSize;
+
+- (void)play;
+- (void)pause;
+- (void)seekToTime:(NSTimeInterval)seconds;
+- (void)setFullscreen:(BOOL)on;
+
+/* Stops the movie, removes its view from the window, drops the observers and releases the controller. */
+- (void)stop;
+
+@end

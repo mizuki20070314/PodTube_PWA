@@ -13,6 +13,7 @@
 #define PT_DEFAULTS_VISITOR @"PTVisitorId"
 #define PT_DEFAULTS_MAXHEIGHT @"PTMaxHeight"
 #define PT_DEFAULTS_SELFTEST @"PTSelfTestOnLaunch"
+#define PT_DEFAULTS_VIDEO @"PTVideoEnabled"
 
 @implementation PTSettings {
     BOOL provisionedFlag;
@@ -20,6 +21,7 @@
     BOOL provDebug;
     NSString *provServer;
     NSString *provKey;
+    NSString *provVR;
 }
 
 @synthesize provisioned = provisionedFlag;
@@ -48,7 +50,26 @@
 {
     [provServer release];
     [provKey release];
+    [provVR release];
     [super dealloc];
+}
+
+- (BOOL)videoEnabled
+{
+    if ([[NSUserDefaults standardUserDefaults] objectForKey:PT_DEFAULTS_VIDEO] == nil) {
+        return YES;
+    }
+    return [[NSUserDefaults standardUserDefaults] boolForKey:PT_DEFAULTS_VIDEO];
+}
+
+- (void)setVideoEnabled:(BOOL)on
+{
+    [[NSUserDefaults standardUserDefaults] setBool:on forKey:PT_DEFAULTS_VIDEO];
+}
+
+- (NSString *)androidVRVersion
+{
+    return provVR;
 }
 
 - (void)reload
@@ -59,6 +80,8 @@
     provServer = nil;
     [provKey release];
     provKey = nil;
+    [provVR release];
+    provVR = nil;
     provSelfTest = NO;
     provDebug = NO;
     provisionedFlag = [plist isKindOfClass:[NSDictionary class]];
@@ -75,6 +98,12 @@
         }
         if ([k isKindOfClass:[NSString class]] && [k length] > 0) {
             provKey = [k copy];
+        }
+        {
+            id vr = [plist objectForKey:@"androidVrVersion"];
+            if ([vr isKindOfClass:[NSString class]] && [vr length] > 0) {
+                provVR = [vr copy];
+            }
         }
         if ([st isKindOfClass:[NSNumber class]]) {
             provSelfTest = [(NSNumber *)st boolValue];

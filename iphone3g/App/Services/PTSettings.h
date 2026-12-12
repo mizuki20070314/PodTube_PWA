@@ -28,6 +28,12 @@
 /* The tallest video the app asks for (video phase). Default 360. */
 @property (nonatomic, assign) NSInteger maxHeight;
 
+/* Show the video picture on the watch page when the phone can (PTPlayer). Default YES; NSUserDefaults. */
+@property (nonatomic, assign) BOOL videoEnabled;
+
+/* clientVersion of the ANDROID_VR identity (provisioning key androidVrVersion). nil = the built-in one. */
+@property (nonatomic, readonly, copy) NSString *androidVRVersion;
+
 /* YES when the provisioning file exists. */
 @property (nonatomic, readonly, assign) BOOL provisioned;
 

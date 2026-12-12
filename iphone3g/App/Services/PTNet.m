@@ -156,6 +156,11 @@ static int PTNetOnData(void *ctx, const unsigned char *data, size_t len)
     }
 }
 
+- (void *)cHTTPClient
+{
+    return (void *)client;
+}
+
 - (BOOL)isCancelled
 {
     return currentToken != nil && [currentToken isCancelled];
@@ -370,7 +375,7 @@ static int PTNetOnData(void *ctx, const unsigned char *data, size_t len)
 /* PTNet                                                                     */
 /* ------------------------------------------------------------------------- */
 
-#define PT_NET_LANES 3
+#define PT_NET_LANES 4
 
 @implementation PTNet {
     NSMutableArray *workers;

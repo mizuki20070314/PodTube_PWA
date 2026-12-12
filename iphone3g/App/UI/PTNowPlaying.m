@@ -4,7 +4,7 @@
 #import "PTNowPlaying.h"
 
 #import "../Library/PTLibrary.h"
-#import "../Services/PTAudioPlayer.h"
+#import "../Services/PTPlayer.h"
 #import "../Services/PTJSON.h"
 #import "../Services/PTModels.h"
 
@@ -63,11 +63,11 @@ static NSString *const PTAutoplayDefaultsKey = @"PTAutoplayNext";
     if (self) {
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
         [nc addObserver:self selector:@selector(audioStateChanged:)
-                   name:PTAudioPlayerStateChangedNotification object:nil];
+                   name:PTPlayerStateChangedNotification object:nil];
         [nc addObserver:self selector:@selector(audioTimeChanged:)
-                   name:PTAudioPlayerTimeNotification object:nil];
+                   name:PTPlayerTimeNotification object:nil];
         [nc addObserver:self selector:@selector(audioFinished:)
-                   name:PTAudioPlayerDidFinishNotification object:nil];
+                   name:PTPlayerDidFinishNotification object:nil];
     }
     return self;
 }
@@ -103,17 +103,17 @@ static NSString *const PTAutoplayDefaultsKey = @"PTAutoplayNext";
     [pendingId release];
     pendingId = [vid copy];
     [self postChanged];
-    [[PTAudioPlayer shared] playVideoId:vid];
+    [[PTPlayer shared] playVideoId:vid];
 }
 
 - (void)stopPlayback
 {
     NSString *cur = [current pt_string:@"id"];
-    double dur = [PTAudioPlayer shared].duration;
+    double dur = [PTPlayer shared].duration;
     if (cur != nil) {
-        [[PTLibrary shared] savePosition:[PTAudioPlayer shared].currentTime duration:dur forVideo:cur force:YES];
+        [[PTLibrary shared] savePosition:[PTPlayer shared].currentTime duration:dur forVideo:cur force:YES];
     }
-    [[PTAudioPlayer shared] stop];
+    [[PTPlayer shared] stop];
     [current release];
     current = nil;
     [pendingId release];
@@ -179,7 +179,7 @@ static NSString *const PTAutoplayDefaultsKey = @"PTAutoplayNext";
 
 - (void)audioStateChanged:(NSNotification *)note
 {
-    PTAudioPlayer *a = [PTAudioPlayer shared];
+    PTPlayer *a = [PTPlayer shared];
     if (pendingSeek > 0 && a.state == PTAudioStatePlaying && [pendingId isEqualToString:a.videoId]) {
         double t = pendingSeek;
         pendingSeek = 0;
@@ -195,7 +195,7 @@ static NSString *const PTAutoplayDefaultsKey = @"PTAutoplayNext";
 
 - (void)audioTimeChanged:(NSNotification *)note
 {
-    PTAudioPlayer *a = [PTAudioPlayer shared];
+    PTPlayer *a = [PTPlayer shared];
     NSString *cur = [current pt_string:@"id"];
     if (cur != nil && [cur isEqualToString:a.videoId] && a.state == PTAudioStatePlaying) {
         [[PTLibrary shared] savePosition:a.currentTime duration:a.duration forVideo:cur force:NO];
@@ -204,7 +204,7 @@ static NSString *const PTAutoplayDefaultsKey = @"PTAutoplayNext";
 
 - (void)audioFinished:(NSNotification *)note
 {
-    PTAudioPlayer *a = [PTAudioPlayer shared];
+    PTPlayer *a = [PTPlayer shared];
     NSString *cur = [current pt_string:@"id"];
     if (cur != nil && [cur isEqualToString:a.videoId]) {
         [[PTLibrary shared] savePosition:0 duration:a.duration forVideo:cur force:YES];
@@ -216,7 +216,7 @@ static NSString *const PTAutoplayDefaultsKey = @"PTAutoplayNext";
 
 - (void)remoteControlSubtype:(int)subtype
 {
-    PTAudioPlayer *a = [PTAudioPlayer shared];
+    PTPlayer *a = [PTPlayer shared];
     switch (subtype) {
         case UIEventSubtypeRemoteControlPlay:
             [a play];

@@ -7,12 +7,13 @@
 
 #import "../Library/PTLibrary.h"
 #import "../Services/PTAPI.h"
-#import "../Services/PTAudioPlayer.h"
+#import "../Services/PTPlayer.h"
 #import "../Services/PTErrors.h"
 #import "../Services/PTImageCache.h"
 #import "../Services/PTJSON.h"
 #import "../Services/PTModels.h"
 #import "../Services/PTNet.h"
+#import "../Services/PTSettings.h"
 #import "PTIcon.h"
 #import "PTListRow.h"
 #import "PTMiniPlayer.h"
@@ -57,6 +58,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 - (void)switchToEntry:(NSDictionary *)e;
 - (void)setStatus:(NSString *)text action:(PTStatusAction)action;
 - (void)updateTransport;
+- (void)placeVideo:(PTPlayer *)a;
 - (BOOL)isMine;
 @end
 
@@ -104,6 +106,9 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     UILabel *autoLabel;
     UISwitch *autoSwitch;
     UILabel *relatedLabel;
+    UIView *placedVideo;         /* the movie's view while it is on this page (retained) */
+    UIButton *audioBadge;        /* "audio only" over the artwork; tapping tries the video again */
+    UIButton *fullscreenButton;  /* over the video picture */
 }
 
 - (id)initWithEntry:(NSDictionary *)e playlistId:(NSString *)pl
@@ -125,8 +130,8 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
         statusAction = PTStatusNone;
 
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
-        [nc addObserver:self selector:@selector(audioChanged:) name:PTAudioPlayerStateChangedNotification object:nil];
-        [nc addObserver:self selector:@selector(audioChanged:) name:PTAudioPlayerTimeNotification object:nil];
+        [nc addObserver:self selector:@selector(audioChanged:) name:PTPlayerStateChangedNotification object:nil];
+        [nc addObserver:self selector:@selector(audioChanged:) name:PTPlayerTimeNotification object:nil];
         [nc addObserver:self selector:@selector(nowPlayingChanged:) name:PTNowPlayingChangedNotification object:nil];
     }
     return self;
@@ -178,6 +183,26 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     artwork.contentMode = UIViewContentModeScaleAspectFill;
     artwork.clipsToBounds = YES;
     [self addToHead:artwork];
+
+    audioBadge = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
+    audioBadge.frame = CGRectMake(8, 8, 104, 24);
+    audioBadge.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.6];
+    audioBadge.titleLabel.font = [UIFont boldSystemFontOfSize:12.0];
+    [audioBadge setTitle:PTStr(@"watch.audioOnly") forState:UIControlStateNormal];
+    [audioBadge setTitleColor:[PTTheme text] forState:UIControlStateNormal];
+    [audioBadge addTarget:self action:@selector(audioBadgeTapped) forControlEvents:UIControlEventTouchUpInside];
+    audioBadge.hidden = YES;
+    [head addSubview:audioBadge];
+
+    fullscreenButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
+    fullscreenButton.frame = CGRectMake(232, 138, 80, 34);
+    fullscreenButton.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.6];
+    fullscreenButton.titleLabel.font = [UIFont boldSystemFontOfSize:13.0];
+    [fullscreenButton setTitle:PTStr(@"watch.fullscreen") forState:UIControlStateNormal];
+    [fullscreenButton setTitleColor:[PTTheme text] forState:UIControlStateNormal];
+    [fullscreenButton addTarget:self action:@selector(fullscreenTapped) forControlEvents:UIControlEventTouchUpInside];
+    fullscreenButton.hidden = YES;
+    [head addSubview:fullscreenButton];
 
     playButton = [[UIButton buttonWithType:UIButtonTypeCustom] retain];
     playButton.frame = CGRectMake(128, 186, 64, 64);
@@ -430,7 +455,8 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     [self loadArtwork];
     [self loadChannelAvatar];
 
-    needPlay = ![videoId isEqualToString:[PTAudioPlayer shared].videoId];
+    [[PTPlayer shared] watchPageShowing:videoId];     /* before playEntry: the video may start at once */
+    needPlay = ![videoId isEqualToString:[PTPlayer shared].videoId];
     if (needPlay && [videoId length] > 0) {
         [[PTNowPlaying shared] playEntry:entry];
     }
@@ -495,6 +521,12 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     autoSwitch = nil;
     [relatedLabel release];
     relatedLabel = nil;
+    [audioBadge release];
+    audioBadge = nil;
+    [fullscreenButton release];
+    fullscreenButton = nil;
+    [placedVideo release];
+    placedVideo = nil;
     [head release];
     head = nil;
 }
@@ -503,6 +535,12 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 {
     [super viewDidUnload];
     [self releaseViews];
+}
+
+- (void)viewWillAppear:(BOOL)animated
+{
+    [super viewWillAppear:animated];
+    [[PTPlayer shared] watchPageShowing:videoId];
 }
 
 - (void)viewDidAppear:(BOOL)animated
@@ -517,6 +555,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 - (void)viewDidDisappear:(BOOL)animated
 {
     [super viewDidDisappear:animated];
+    [[PTPlayer shared] watchPageHidden:videoId];      /* the video goes back to audio when its page is gone */
     if (visibleCounted) {
         visibleCounted = NO;
         [PTMiniPlayer watchPageDisappeared];
@@ -705,6 +744,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     [self loadArtwork];
     [self loadChannelAvatar];
     [self scrollToTop];
+    [[PTPlayer shared] watchPageShowing:videoId];
     [self updateTransport];
     [self reloadFromStart];
 }
@@ -749,7 +789,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 
 - (void)updateTransport
 {
-    PTAudioPlayer *a;
+    PTPlayer *a;
     BOOL mine, showPlay = YES, playing = NO;
     NSString *status = nil;
     PTStatusAction action = PTStatusNone;
@@ -758,7 +798,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     if (playButton == nil) {
         return;
     }
-    a = [PTAudioPlayer shared];
+    a = [PTPlayer shared];
     mine = ([videoId length] > 0) && [videoId isEqualToString:a.videoId];
     if (mine) {
         elapsed = a.currentTime;
@@ -790,6 +830,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
         status = PTStr(@"watch.notPlaying");
     }
 
+    [self placeVideo:a];
     playButton.hidden = !showPlay;
     if (showPlay) {
         [playButton setImage:[PTIcon imageNamed:(playing ? @"pause" : @"play_arrow") size:44 color:[PTTheme text]]
@@ -815,14 +856,50 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     [self setStatus:status action:action];
 }
 
+/* The movie's view while PTPlayer plays the video of this page: it covers the artwork. The artwork is
+ * the picture otherwise. The badge says "audio only" when the video is wanted but not playing. */
+- (void)placeVideo:(PTPlayer *)a
+{
+    UIView *v = [a videoView];
+    BOOL video = (v != nil) && [self isMine];
+
+    if (head == nil) {
+        return;
+    }
+    if (placedVideo != nil && placedVideo != v) {
+        [placedVideo removeFromSuperview];
+        [placedVideo release];
+        placedVideo = nil;
+    }
+    if (video && placedVideo == nil) {
+        v.frame = CGRectMake(0, 0, PT_ART_W, PT_ART_H);
+        v.autoresizingMask = UIViewAutoresizingNone;
+        [head insertSubview:v atIndex:1];
+        placedVideo = [v retain];
+    }
+    artwork.hidden = video;
+    fullscreenButton.hidden = !video;
+    audioBadge.hidden = !([self isMine] && [a mode] == PTPlayerModeAudio && [[PTSettings shared] videoEnabled]);
+}
+
+- (void)audioBadgeTapped
+{
+    [[PTPlayer shared] tryVideo];
+}
+
+- (void)fullscreenTapped
+{
+    [[PTPlayer shared] setFullscreen:YES];
+}
+
 - (BOOL)isMine
 {
-    return [videoId length] > 0 && [videoId isEqualToString:[PTAudioPlayer shared].videoId];
+    return [videoId length] > 0 && [videoId isEqualToString:[PTPlayer shared].videoId];
 }
 
 - (void)playPressed
 {
-    PTAudioPlayer *a = [PTAudioPlayer shared];
+    PTPlayer *a = [PTPlayer shared];
     if ([self isMine] && (a.state == PTAudioStatePlaying || a.state == PTAudioStatePaused
                           || a.state == PTAudioStateBuffering)) {
         [a togglePlayPause];
@@ -834,7 +911,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 
 - (void)seekBy:(double)delta
 {
-    PTAudioPlayer *a = [PTAudioPlayer shared];
+    PTPlayer *a = [PTPlayer shared];
     double t;
 
     if (![self isMine]) {
@@ -874,7 +951,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 {
     sliderDragging = NO;
     if ([self isMine]) {
-        [[PTAudioPlayer shared] seekToTime:slider.value];
+        [[PTPlayer shared] seekToTime:slider.value];
     }
 }
 
