@@ -514,17 +514,37 @@ def start(sid, sess, audio_pref="", hl="ja"):
 # serving
 # ---------------------------------------------------------------------------------------------------------------------
 
+def _upstream_starts(sess, url):
+    """The start time (seconds) of each segment of an upstream media playlist, in order. Upstream segments begin with a
+    keyframe, so a copy from one of them starts both the picture and the sound at the same point."""
+    starts = []
+    t = 0.0
+    for line in hls._upstream(sess, url).splitlines():
+        line = line.strip()
+        if line.startswith("#EXTINF:"):
+            try:
+                dur = float(line[len("#EXTINF:"):].split(",")[0])
+            except ValueError:
+                continue
+            starts.append(t)
+            t += dur
+    return starts
+
+
 def restart(sid, sess, audio_pref="", hl="ja"):
     """Starts a stopped or failed transcode again from its first segment that was never made (the segments already made
-    stay in the playlist). The new run reads the upstream from that segment's start time (-ss), numbers its segments on
-    from it (-start_number) and keeps the timeline (-output_ts_offset), so the playlist stays one event timeline. Returns
-    the state; raises Busy (the two slots are taken), Unavailable, HttpError or OSError."""
+    stay in the playlist). The first segment that was never made starts at `at` on the timeline. The new run copies the
+    upstream from the upstream segment start at or before `at` (both streams, so the picture and the sound stay in step),
+    numbers its segments on from `first` (-start_number) and places that start at `at` (-output_ts_offset). The frames
+    from that start to `at` are shown again: at most one upstream segment. Returns the state; raises Busy (the two slots
+    are taken), Unavailable, HttpError or OSError."""
     sdir = _dir(sid)
     ff = ffmpeg_path()
     fetch = fetch_path()
     if ff is None or fetch is None:
         raise Unavailable("no encoder or fetch build on the server")
     src = sources(sess, sid, audio_pref, hl)              # network: outside the lock
+    starts = _upstream_starts(sess, src["video"])         # network: outside the lock
     with _Lock():
         st = _reconcile(sdir)
         if st not in ("stopped", "failed"):
@@ -534,13 +554,14 @@ def restart(sid, sess, audio_pref="", hl="ja"):
         entries = _entries(_playlist(sdir))
         first = len(entries)                              # the first segment that was never made
         at = sum(d for d, _ in entries)                   # where it starts on the timeline
+        k = max([s for s in starts if s <= at + 1e-6] or [at])     # the upstream segment start it copies from
         runs = _runs(sdir)
         name = "run%d.m3u8" % (len(runs) + 1)
         _write(os.path.join(sdir, "runs"), " ".join(runs + [name]))
         with open(os.path.join(sdir, "ffmpeg.log"), "ab") as log:
-            log.write(("bl: restart %s at segment %d (%.3f s), run %d\n" % (sid[:4], first, at, len(runs) + 1))
-                      .encode("ascii"))
-            p = _spawn(sdir, fetch_argv(fetch, src, at), encoder_argv(ff, src, name, first, at), log)
+            log.write(("bl: restart %s at segment %d (%.3f s, from upstream %.3f s), run %d\n"
+                       % (sid[:4], first, at, k, len(runs) + 1)).encode("ascii"))
+            p = _spawn(sdir, fetch_argv(fetch, src, k), encoder_argv(ff, src, name, first, at), log)
         _write(os.path.join(sdir, "pid"), str(p.pid))
         _write(os.path.join(sdir, "state"), "running")
     config.log("bl restart %s at segment %d (%.1f s)" % (sid[:4], first, at))

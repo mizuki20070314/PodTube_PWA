@@ -520,8 +520,11 @@ What the build does now (commits on iphone3g; CI 29 of 29 for each):
 - Fullscreen: the movie's system controls (`MPMovieControlStyleFullscreen`) are on only while it is fullscreen. Our
   overlay is not drawn over the system's fullscreen; the system hides those controls itself.
 - Server (`bl.py`): a transcode that stopped (idle) or failed (killed) is started again by the next request for its
-  master, playlist or segment, from the first segment never made. The new run reads the upstream from that segment's
-  start (`-ss` on both inputs), numbers its segments from it (`-start_number`) and shifts its timestamps by the playlist's
-  duration so far (`-output_ts_offset`). Its playlist is `runN.m3u8`; `index.m3u8` and the later runs are one event
-  playlist when served (`_playlist`). The 2-slot limit (`MAX_RUNNING`) and the watchdog are unchanged; a restart that
+  master, playlist or segment, from the first segment never made (time `at` = the playlist's duration so far). The new
+  run copies the upstream from the upstream segment start `k` at or before `at` (`-ss k` on both inputs, so the picture
+  and the sound start at the same keyframe), numbers its segments from the first one (`-start_number`) and places `k` at
+  `at` (`-output_ts_offset at`). The frames from `k` to `at` are shown again: at most one upstream segment (about 5 s).
+  Its playlist is `runN.m3u8`; `index.m3u8` and the later runs are one event playlist when served (`_playlist`).
+  Found with a synthetic run (ffmpeg 7.1.5 encoder): a restart that started at `at` itself let the picture and the sound
+  start at different points, because each stream was shifted on its own. The 2-slot limit (`MAX_RUNNING`) and the watchdog are unchanged; a restart that
   finds both slots busy answers 503. A capped session still answers 410; at most `RUNS_MAX` runs per session.
