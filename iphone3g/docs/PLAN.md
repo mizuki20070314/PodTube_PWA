@@ -691,6 +691,9 @@ after 5 s (73).
 
 ## Round of 2026-12-13 (afternoon): channel avatars, the seen list on refresh, the account lists, historyoff
 
+(The debug-build default of historyoff described below is superseded by the evening round: the setting is persisted and
+defaults to off. See the next section.)
+
 Asked: (1) Home, signed in and guest: channel avatars, as the original's channel directory does it. (2) Home refresh should
 change the videos: the shown videos go out as `seen`, with `fresh` on a pull-to-refresh. (3) Signed in, マイページ's shelf and
 rows, 履歴, 後で見る, 高く評価した動画 and 再生リスト come from the account, paged; read-only checks. (4) A rule from the
@@ -706,7 +709,7 @@ Comparison (the original iOS 12 app; the 3G build before this round, c7c6db5; no
 | Seen videos | HomeSeen: the videos shown on screen (600) plus the local history | the last 50 watched ids, sent with `fresh: NO` | PTHomeSeen: the shown rows (600) plus the local history ids, sent as `seen`; a pull-to-refresh sends `fresh: true` |
 | Refresh | FreshFeed: the seen videos are demoted; up to three more pages when fewer than 12 are new | the server got no shown list, so a refresh changed little | the same rules, done by the server (`fresh_home`) |
 | Account lists | AccountViews: FEhistory, VLWL, VLLL, FEplaylist_aggregation, paged | マイページ showed this device's history; no liked or playlist rows; the `tv` continuation sent no token | the four account pages, paged with the account's continuation (token); the shelf is the account's history when signed in |
-| History recording | PlayHistoryReporter: track start and end; a pause of 600 s after failures | the same calls | the same calls; `historyoff` (debug) stops them; a debug build starts with it on |
+| History recording | PlayHistoryReporter: track start and end; a pause of 600 s after failures | the same calls | the same calls; the Settings switch 履歴を保存しない stops them (persisted, default off: see the evening round) |
 
 Found by reading, then on the device:
 - The account lists never asked the account. The feed base does not load by itself, and the list controller had no first-load
@@ -749,3 +752,33 @@ Not verified (and why):
 - Watch later and liked videos: only their first pages were read (paging was checked on history only).
 - The state's `shelf` counts the account's shelf. In the demo the shelf strip shows this device's history, while `shelf` is 0.
 - The lock-screen retest (008e290) is still the user's.
+
+## Round of 2026-12-13 (evening): 履歴を保存しない as a persisted setting (default off = recording on)
+
+The afternoon's debug-build default turned recording off on every launch, so the orchestrator's `historyoff off` was lost at
+the next start. Replaced by a persisted setting that defaults to off:
+- `PTSettings historyPaused`: NSUserDefaults `PTHistoryPaused`. An absent key means NO (recording on). Written with
+  synchronize, so a kill right after a change keeps it.
+- Settings > Data, the first row: 履歴を保存しない, with the English label "Pause history" (the original's string).
+- The original (checked in `Core/PlayHistory.swift`, `App/PlayerManager.swift`, `App/Store.swift`, `App/SettingsViewController.swift`,
+  `App/Theme.swift`): the switch gates the local play history (`Store.addHistory`), the recent searches (`addSearch`), and
+  the reporter's track start (`PlayerManager`). The reporter's end only follows an open session, so no end is sent when
+  paused. The original still moves the position of an entry that already exists (`updateProgress` is not gated).
+- Here, while the switch is on: `PTLibrary recordPlayback:` and `savePosition:` write nothing (no entry, no position), so
+  the play, the stop, and the watch page's title fill-in are all covered; `PTSearchController` keeps no recent search; and
+  `PTAccountHistory` sends neither acct/track start nor end. An open play's end is not sent either: the original would
+  still finish a play that was open, this build stops it, as the brief asked.
+- The debug default is gone. `ctl.py historyoff on|off` sets the same setting. The state has `historyPaused`,
+  `trackStarts`, `trackEnds`, and `trackSkipped` (`historyOff` is removed).
+
+Device check (build 09a342e: CI 29/29, run 49070960274; the app was not running before the deploy):
+- After the deploy, one `uiopen` (a cold start): `historyPaused` false, account signed in, `homeMode` account, `trackStarts`
+  0, audio idle. Settings > Data (settings-400.png): 履歴を保存しない with its switch OFF, above 画像キャッシュを消去 and
+  視聴履歴を消去.
+- Round trip with real cold starts (`dev.py sh "killall PodTube3G"`, then `killall -0 PodTube3G` reports no matching
+  process, then `uiopen`): `historyoff on` (the switch is ON on screen: settings-on-400.png); kill; relaunch (process 4270 to
+  4325): `historyPaused` true, so it persisted. `historyoff off`; kill; relaunch: `historyPaused` false. The phone ends with
+  recording on (settings-final-off.png, after the last relaunch).
+- No playback in this check. `trackStarts` and `trackSkipped` were 0 after every launch.
+- Not exercised on the device: the local-history gates (they are in the code paths above and were checked by reading; a
+  play or a search would exercise them, and neither was run).
