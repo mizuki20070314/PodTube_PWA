@@ -568,7 +568,7 @@ Later round (the picture tap, and the lock on this phone; builds 87bf677 and a29
   without it, so it is not the cause.
 - Open: the build the user confirmed (008e290) handed off to audio at WillResignActive, and this change removes that
   hand-off on this phone. If the retest shows the lock as resign-only with silence, the resign-active hand-off is the one
-  to bring back; the background one stays a no-op.
+  to bring back; the background one stays a no-op. Superseded by the round of 2026-12-13 (evening): the hand-off is back at WillResignActive, without the multitasking gate.
 
 ## Round of 2026-12-12 (late): Google sign-in on the 3G (device code, the account's data)
 
@@ -782,3 +782,58 @@ Device check (build 09a342e: CI 29/29, run 49070960274; the app was not running 
 - No playback in this check. `trackStarts` and `trackSkipped` were 0 after every launch.
 - Not exercised on the device: the local-history gates (they are in the code paths above and were checked by reading; a
   play or a search would exercise them, and neither was run).
+
+## Round of 2026-12-13 (evening): the mid-video reloads, the VOD playlist, the lock hand-off again
+
+Root cause of the reloads (device and server): the baseline playlist was an EVENT playlist (`PLAYLIST-TYPE:EVENT`, no
+`ENDLIST`), answered once two segments existed. The encoder runs about 27 times realtime, so the playlist reached `ENDLIST`
+within seconds, but the phone had already read it as live: the movie ended at 42-48 s (13 Dec: yPYZpwSpKmA stopped at
+48.2 s, DybP48xmOZY at 42.1 s, and oyjdbFia1hM was stopped and restarted at 24.0 s and 52.6 s; the logs show
+`movie stopped: reason 0, end 1` and then `PTAUTO skip`).
+
+Server (srv/podtube/bl.py, commit 952fd67):
+- The playlist is a complete VOD playlist from the start: every segment listed with its duration (the upstream's own
+  total), then `#EXT-X-ENDLIST`. The plan is written when the transcode starts (plan.json).
+- Frame grid: a segment is round(6 x fps) frames, the keyframes are forced on that grid (`expr:gte(t,n*L-0.002)`, keyint
+  = the frame count, scenecut 0), and the output is constant frame rate (`-r`, `-fps_mode cfr`, which fills a gap in the
+  source). Measured: 450 of 450 segments of VWMOAdnXKsw (30 fps) decode to 180 frames each with 0 decode errors (the
+  decoder's own counts; 5 killed by the host were re-run). A synthetic 24000/1001 source gives 144, 144, 144 and 48 frames.
+- A restart (a seek, or a run that died) reads local playlists that start at the upstream segment, not an HLS seek point:
+  ffmpeg's copy-seek landed one upstream segment early (restart at 60 matched 353.933 s, not 360.000 s). The video is
+  offset by the difference of the two segment starts when the boundaries differ (`-itsoffset`; 1.5 s asked, 1.467 s
+  measured: within a frame). Restarts at 33, 60, 111, 150, 200 and 250 match run A's frames at the same content time
+  within a frame (198.000, 360.000, 666.000, 900.000, 1200.000, 1499.967 s).
+- Open, not fixed: a restart's audio is 30-50 ms later than run A's (envelope cross-correlation, best lag +3 to +5 x 10 ms,
+  AAC frame granularity). Inside the usual lip-sync tolerance; not sample-exact.
+- The user agent is not sent to googlevideo any more: the default agent gets the same 200 and bytes, and a local playlist
+  cannot take `-user_agent` (the fetch build refuses it).
+- The host kills encoder processes now and then (`bl failed ... exit 137`; rc -9 in checks). A dead run restarts from the
+  segment that is asked for, which costs one wait of 1.5-2 s on a restart.
+
+App (iphone3g, commit 4487d9d; CI 29/29, run 49085735832):
+- The movie hands over to the audio at WillResignActive again, without the multitasking gate that 87bf677 added. On this
+  phone the gate meant the lock did nothing. DidEnterBackground is a no-op without multitasking (the lock hand-off has
+  been made by then). `beginBackgroundTask` is restored from 008e290 and refused here, as expected.
+- Logs: `PTVIDEO lock: to audio at X s` and `PTVIDEO unlock: to video at X s`. The "keep playing (no multitasking)" log is
+  gone.
+- `ctl.py locksim [SEC]` runs the lock now and the return SEC seconds later (6 by default). On the device: locksim at
+  33.3 s (`lock: to audio at 33.3 s`), back at 34.8 s (`unlock: to video at 34.8 s`), picture resumed at 34.9 s.
+
+Device check (build 4487d9d; deployed with `dev.py deploy`; 履歴を保存しない ON before the plays, OFF after):
+- VWMOAdnXKsw: played from 0 to 234 s with the lock simulation at 33.3 s; then `seek 600` gave 614.8 s playing about 12 s
+  later (the server's run was complete, so there was no wait). 0 `PTAUTO skip`, 0 `movie stopped`.
+- 2exWEKrUjro (587 s): played to 230.3 s. 0 `PTAUTO skip`, 0 `movie stopped`, 0 stalls.
+- Track calls: trackStarts 0, trackEnds 0, trackSkipped 2 (one per play). The setting ends OFF (recording on). The app is
+  left running on the watch page, paused. No play was made with recording on in this round.
+- Not exercised on the device: a seek that has to wait (the run had finished). The restart path was checked on the server
+  instead (above). The lock itself (a real lock) is still the user's retest.
+
+Deploy note: `python build\deploy.py --help` deployed (the script has no help flag; any argument other than --stage-only,
+--base and --skip-checks deploys). The first VOD code went live that way, with the `-user_agent` bug, and it was replaced
+within minutes. Use `--stage-only` to check, and `--skip-checks` for an install without the public checks.
+
+Open:
+- The lock with a real lock (the user's retest): the hand-off is what locksim tests, not the phone's own lock.
+- The restart audio offset above (30-50 ms).
+- The background-task log prints the DBL_MAX time left when the task is refused: cosmetic.
+- The host's kills of encoder processes (exit 137): a run dies and the next request restarts it.

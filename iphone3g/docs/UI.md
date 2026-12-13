@@ -175,6 +175,7 @@ one argument). Results go to the log as `PTCTL …` (`syslog --grep PTCTL`) and 
 | `open list history\|later\|liked\|playlists\|channels` | push a list of the マイページ menu, opened as the menu opens it: history and later are the account's when signed in, this device's when signed out; liked and playlists are the account's (signed out, they say that a sign-in is needed); channels is the local list |
 | `refreshhome` | a pull-to-refresh of the Home feed (the same as the user's pull: the seen list is sent, and `fresh` is set; the log has `PTHOME refresh: top10 changed N of 10`) |
 | `historyoff on\|off` | sets the Settings switch 履歴を保存しない (persisted across launches; default off = recording on). on: no `acct/track` start or end is sent and no local history is written; each skipped call is logged (`PTACCOUNT track start\|end skipped (history paused)`) and counted (`trackSkipped`). A test that turns it on must turn it off again |
+| `locksim [SEC]` | the lock as the app sees it, with no lock: the movie hands over to the audio now (`PTVIDEO lock: to audio at X s`), and the app is active again SEC seconds later (6 by default), when the picture comes back if the watch page still shows the video (`PTVIDEO unlock: to video at X s`). The hand-off does not depend on multitasking: the phone has none |
 | `back` | pop the selected tab once |
 | `scroll DY` | scroll the top-most visible scroll view by DY points |
 | `tap ROW` | select row ROW of the visible table (section 0) |
