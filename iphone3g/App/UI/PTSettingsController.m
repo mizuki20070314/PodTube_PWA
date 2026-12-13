@@ -336,7 +336,7 @@ static NSArray *PTRegions(void)
         case PTSetSectionServer:
             return [self diagnosticsRow] + 1;
         case PTSetSectionDisplay: return 3;
-        case PTSetSectionData: return 2;
+        case PTSetSectionData: return 3;
         case PTSetSectionDiagnostics: return (NSInteger)[results count];
         default: return 5;
     }
@@ -490,6 +490,15 @@ static NSArray *PTRegions(void)
             return [self plainCell:PTStr(@"settings.region") value:[[PTSettings shared] region]];
         case PTSetSectionData:
             if (ip.row == 0) {
+                /* 履歴を保存しない: the switch, as the video switch above (the cell owns the switch) */
+                UITableViewCell *hc = [self plainCell:PTStr(@"settings.pauseHistory") value:nil];
+                PTToggle *hs = [[[PTToggle alloc] initWithFrame:CGRectMake(0, 0, 51, 31)] autorelease];
+                hs.on = [[PTSettings shared] historyPaused];
+                [hs addTarget:self action:@selector(historyPausedSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+                hc.accessoryView = hs;
+                return hc;
+            }
+            if (ip.row == 1) {
                 return [self actionCell:PTStr(@"settings.clearImages") color:[PTTheme text]];
             }
             return [self actionCell:PTStr(@"settings.clearHistory") color:[PTTheme text]];
@@ -523,6 +532,12 @@ static NSArray *PTRegions(void)
     [[PTPlayer shared] settingsChanged];
 }
 
+/* 履歴を保存しない: the setting is kept across launches; a play that starts after it is on records nothing. */
+- (void)historyPausedSwitchChanged:(PTToggle *)sw
+{
+    [[PTSettings shared] setHistoryPaused:sw.on];
+}
+
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip
 {
     [tv deselectRowAtIndexPath:ip animated:YES];
@@ -543,9 +558,9 @@ static NSArray *PTRegions(void)
             }
             break;
         case PTSetSectionData:
-            if (ip.row == 0) {
+            if (ip.row == 1) {
                 [self clearImages];
-            } else {
+            } else if (ip.row == 2) {
                 [self clearHistory];
             }
             break;

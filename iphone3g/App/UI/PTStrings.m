@@ -106,6 +106,7 @@ static const char *const PTStringTable[][3] = {
     { "settings.language", "言語", "Language" },
     { "settings.region", "コンテンツの地域", "Content region" },
     { "settings.video", "映像を再生する", "Play video" },
+    { "settings.pauseHistory", "履歴を保存しない", "Pause history" },
     { "settings.data", "データ", "Data" },
     { "settings.clearImages", "画像キャッシュを消去", "Clear image cache" },
     { "settings.clearHistory", "視聴履歴を消去", "Clear watch history" },

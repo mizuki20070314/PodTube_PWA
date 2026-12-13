@@ -28,18 +28,16 @@ static NSString *PTNewCPN(void)
     return [NSString stringWithUTF8String:buf];
 }
 
-/* historyoff (see recordingOff in the header): the flag, once it is set or read, and the track calls since launch */
-static BOOL PTRecordingOff = NO;
-static BOOL PTRecordingOffSet = NO;
+/* the track calls sent and skipped since launch (the setting 履歴を保存しない is PTSettings historyPaused) */
 static NSUInteger PTTrackStarts = 0;
 static NSUInteger PTTrackEnds = 0;
 static NSUInteger PTTrackSkipped = 0;
 
-/* A track call that is not sent because of historyoff: counted and logged; no request is made. */
+/* A track call that is not sent because the setting is on: counted and logged; no request is made. */
 static void PTHistorySkip(NSString *what, NSString *vid)
 {
     PTTrackSkipped++;
-    NSLog(@"PTACCOUNT track %@ skipped (historyoff) %@", what, vid);
+    NSLog(@"PTACCOUNT track %@ skipped (history paused) %@", what, vid);
 }
 
 @implementation PTAccountHistory {
@@ -63,22 +61,6 @@ static void PTHistorySkip(NSString *what, NSString *vid)
         }
     }
     return shared;
-}
-
-+ (BOOL)recordingOff
-{
-    if (!PTRecordingOffSet) {
-        PTRecordingOff = [[PTSettings shared] debugControl];     /* a debug build starts with it on */
-        PTRecordingOffSet = YES;
-    }
-    return PTRecordingOff;
-}
-
-+ (void)setRecordingOff:(BOOL)off
-{
-    PTRecordingOff = off;
-    PTRecordingOffSet = YES;
-    NSLog(@"PTACCOUNT history recording %@ (historyoff)", off ? @"off" : @"on");
 }
 
 + (NSUInteger)trackStarts
@@ -114,8 +96,8 @@ static void PTHistorySkip(NSString *what, NSString *vid)
     if (![account signedIn] || [account demo] || [vid length] == 0) {
         return;
     }
-    if ([PTAccountHistory recordingOff]) {
-        /* historyoff: no request, and this play is not open, so its end is not sent either */
+    if ([[PTSettings shared] historyPaused]) {
+        /* the setting is on: no request, and this play is not open, so its end is not sent either */
         [videoId release];
         videoId = nil;
         [watchtimeURL release];
@@ -181,8 +163,8 @@ static void PTHistorySkip(NSString *what, NSString *vid)
     if (videoId == nil || ended) {
         return;
     }
-    if ([PTAccountHistory recordingOff]) {
-        /* historyoff while this play was open (it was started before): its end is not sent */
+    if ([[PTSettings shared] historyPaused]) {
+        /* the setting was turned on while this play was open (it started before): its end is not sent */
         PTHistorySkip(@"end", videoId);
         [videoId release];
         videoId = nil;
@@ -208,8 +190,8 @@ static void PTHistorySkip(NSString *what, NSString *vid)
     if (sent || to - from < PT_HISTORY_MIN_WATCHED || [watchtimeURL length] == 0) {
         return;
     }
-    if ([PTAccountHistory recordingOff]) {
-        PTHistorySkip(@"end", @"");                    /* historyoff: the start answered, but the end is not sent */
+    if ([[PTSettings shared] historyPaused]) {
+        PTHistorySkip(@"end", @"");                    /* the setting is on: the start answered, but the end is not sent */
         return;
     }
     sent = YES;

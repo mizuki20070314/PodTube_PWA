@@ -15,6 +15,7 @@
 #define PT_DEFAULTS_SELFTEST @"PTSelfTestOnLaunch"
 #define PT_DEFAULTS_VIDEO @"PTVideoEnabled"
 #define PT_DEFAULTS_MEDIAHTTP @"PTMediaOverHTTP"
+#define PT_DEFAULTS_HISTORY_PAUSED @"PTHistoryPaused"
 
 @implementation PTSettings {
     BOOL provisionedFlag;
@@ -66,6 +67,19 @@
 - (void)setVideoEnabled:(BOOL)on
 {
     [[NSUserDefaults standardUserDefaults] setBool:on forKey:PT_DEFAULTS_VIDEO];
+}
+
+/* 履歴を保存しない: an absent key is NO (recording on). Written at once (synchronize), so a kill right after a change keeps it. */
+- (BOOL)historyPaused
+{
+    return [[NSUserDefaults standardUserDefaults] boolForKey:PT_DEFAULTS_HISTORY_PAUSED];
+}
+
+- (void)setHistoryPaused:(BOOL)on
+{
+    [[NSUserDefaults standardUserDefaults] setBool:on forKey:PT_DEFAULTS_HISTORY_PAUSED];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    NSLog(@"PTSETTINGS history paused %@", on ? @"on" : @"off");
 }
 
 - (BOOL)mediaOverHTTP

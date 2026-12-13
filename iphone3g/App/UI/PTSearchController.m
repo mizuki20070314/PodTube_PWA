@@ -7,6 +7,7 @@
 #import "../Services/PTErrors.h"
 #import "../Services/PTJSON.h"
 #import "../Services/PTNet.h"
+#import "../Services/PTSettings.h"
 #import "PTLinkParser.h"
 #import "PTListRow.h"
 #import "PTNowPlaying.h"
@@ -118,7 +119,12 @@ static NSString *PTTrimmed(NSString *s)
 
 - (void)addHistory:(NSString *)text
 {
-    NSMutableArray *list = [NSMutableArray arrayWithArray:[self historyList]];
+    NSMutableArray *list;
+
+    if ([[PTSettings shared] historyPaused]) {
+        return;                                    /* 履歴を保存しない: no recent search is kept (the original's addSearch) */
+    }
+    list = [NSMutableArray arrayWithArray:[self historyList]];
     NSUInteger i;
 
     for (i = 0; i < [list count]; i++) {

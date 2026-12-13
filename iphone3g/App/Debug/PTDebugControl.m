@@ -309,8 +309,8 @@
         [d setObject:[[PTChannelDirectory shared] lookupCounts] forKey:@"channelLookups"];
     }
     {
-        /* the account's history recording (historyOff: on = no track call is sent) and the track calls since launch */
-        [d setObject:[NSNumber numberWithBool:[PTAccountHistory recordingOff]] forKey:@"historyOff"];
+        /* the setting 履歴を保存しない (historyPaused: true = nothing is recorded) and the track calls since launch */
+        [d setObject:[NSNumber numberWithBool:[[PTSettings shared] historyPaused]] forKey:@"historyPaused"];
         [d setObject:[NSNumber numberWithUnsignedInteger:[PTAccountHistory trackStarts]] forKey:@"trackStarts"];
         [d setObject:[NSNumber numberWithUnsignedInteger:[PTAccountHistory trackEnds]] forKey:@"trackEnds"];
         [d setObject:[NSNumber numberWithUnsignedInteger:[PTAccountHistory trackSkipped]] forKey:@"trackSkipped"];
@@ -476,8 +476,9 @@
             NSLog(@"PTCTL tapplay: no watch page on screen");
         }
     } else if ([cmd isEqualToString:@"historyoff"] && [w count] > 1) {
-        /* the account's history recording (debug): on = no track call is sent (a debug build starts on), off = plays are recorded */
-        [PTAccountHistory setRecordingOff:[[w objectAtIndex:1] isEqualToString:@"on"]];
+        /* the setting 履歴を保存しない (PTSettings historyPaused, kept across launches): on = no local history and no track call;
+         * off = recording as usual. The same switch as in Settings; a test that turns it on must turn it off again */
+        [[PTSettings shared] setHistoryPaused:[[w objectAtIndex:1] isEqualToString:@"on"]];
     } else if ([cmd isEqualToString:@"refreshhome"]) {
         /* a pull-to-refresh of the Home feed (the pull itself cannot be sent): the same as the user's pull */
         UIViewController *home = [[PTRootController shared] rootOfTab:0];

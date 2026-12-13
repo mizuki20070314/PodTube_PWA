@@ -3,6 +3,8 @@
  */
 #import "PTLibrary.h"
 
+#import "../Services/PTSettings.h"
+
 NSString *const PTLibraryChangedNotification = @"PTLibraryChanged";
 
 #define PT_LIBRARY_HISTORY_MAX 200
@@ -169,6 +171,9 @@ NSString *const PTLibraryChangedNotification = @"PTLibraryChanged";
     NSInteger old;
     NSMutableDictionary *e;
 
+    if ([[PTSettings shared] historyPaused]) {
+        return;                                    /* 履歴を保存しない: no entry is written (the same as the original's addHistory) */
+    }
     if (![vid isKindOfClass:[NSString class]] || [vid length] == 0) {
         return;
     }
@@ -214,6 +219,9 @@ NSString *const PTLibraryChangedNotification = @"PTLibraryChanged";
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     NSMutableDictionary *e;
 
+    if ([[PTSettings shared] historyPaused]) {
+        return;                                    /* 履歴を保存しない: a position is not written either (the original keeps it in the same entry) */
+    }
     if (i < 0 || seconds < 0) {
         return;
     }

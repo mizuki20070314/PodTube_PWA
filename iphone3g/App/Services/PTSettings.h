@@ -36,6 +36,11 @@
  * local proxy (pt_proxy, /h/<token>/...). Default YES; NSUserDefaults. */
 @property (nonatomic, assign) BOOL mediaOverHTTP;
 
+/* 履歴を保存しない (the original's "Pause history"): YES = no local history is written (plays, positions, the title of an
+ * entry, the recent searches) and no track call is sent to the account. Kept in NSUserDefaults across launches; the default
+ * is NO (recording on). The Settings switch and the debug control's historyoff both set it. */
+@property (nonatomic, assign) BOOL historyPaused;
+
 /* clientVersion of the ANDROID_VR identity (provisioning key androidVrVersion). nil = the built-in one. */
 @property (nonatomic, readonly, copy) NSString *androidVRVersion;
 

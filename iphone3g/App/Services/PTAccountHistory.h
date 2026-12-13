@@ -12,11 +12,9 @@
 
 + (PTAccountHistory *)shared;
 
-/* historyoff (debug): while it is on, no track call is sent, so a play is not recorded in the account's history. A debug
- * build (the provisioning file's debug flag) starts with it on; the debug control's "historyoff on|off" sets it. A track
- * call that is not sent is counted as skipped and logged (PTACCOUNT track start|end skipped (historyoff)). */
-+ (BOOL)recordingOff;
-+ (void)setRecordingOff:(BOOL)off;
+/* 履歴を保存しない (PTSettings historyPaused, kept across launches, default off): while it is on, no track call is sent,
+ * so a play is not recorded in the account's YouTube history. A track call that is not sent is counted as skipped and
+ * logged (PTACCOUNT track start|end skipped (history paused)). */
 
 /* The track calls sent (start and end requests made) and skipped since launch: the debug state. */
 + (NSUInteger)trackStarts;
