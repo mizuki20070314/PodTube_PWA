@@ -517,7 +517,7 @@ What the build does now (commits on iphone3g; CI 29 of 29 for each):
 - Controls (`PTWatchController`): while the video plays, the transport (play, the 10 s buttons, time and seek bar) hides
   3 s after playback starts or after the last touch; a tap on the picture toggles it. Paused, loading, buffering, failed
   or ended, it stays visible.
-- Fullscreen: the movie's system controls (`MPMovieControlStyleFullscreen`) are on only while it is fullscreen. Our
+- Fullscreen (superseded on 2026-12-13, night: PTFullscreen, see that round): the movie's system controls (`MPMovieControlStyleFullscreen`) were on only while it is fullscreen. Our
   overlay is not drawn over the system's fullscreen; the system hides those controls itself.
 - Server (`bl.py`): a transcode that stopped (idle) or failed (killed) is started again by the next request for its
   master, playlist or segment, from the first segment never made (time `at` = the playlist's duration so far). The new
@@ -837,3 +837,48 @@ Open:
 - The restart audio offset above (30-50 ms).
 - The background-task log prints the DBL_MAX time left when the task is refused: cosmetic.
 - The host's kills of encoder processes (exit 137): a run dies and the next request restarts it.
+
+## Round of 2026-12-13 (night): fullscreen turns with the device
+
+Asked: in full screen the picture follows the device (landscape left or right, and portrait); on the watch page with the
+video playing, a turn to landscape goes full screen, and a turn back to portrait returns to the page at the same position,
+still playing. The fullscreen button keeps working. Everything else stays portrait, and a turn on the other screens does
+nothing. The original (iOS 12) turns the whole app: on phones a sideways device is full screen (RootViewController
+`fullscreen = b.width > b.height`), and the fullscreen button forces landscape right (`setLandscape`, through
+`UIDevice.orientation`). This port keeps the window portrait, which the custom root container relies on (on 4.2 no
+child-controller rotation callbacks reach the page).
+
+Built (commit 1b8fffe; CI 29/29, run 49090837075):
+- `App/UI/PTFullscreen` (new): the device turns (UIDeviceOrientationDidChangeNotification, observed only while the watch
+  page is on screen: `setOnScreen:`), debounced 0.4 s, face up or down, upside down and unknown do not count. Full screen,
+  the picture is put into a black cover over the key window.
+- The picture: `PTWatchController` moves its `videoArea` (the movie's view, the transport, the bottom strip) into the cover,
+  lays it out at 480 x 320 (`layoutVideoArea:`, the page's own frames at 320 x 180), and turns it with
+  `CGAffineTransformMakeRotation`. The chevron is hidden under the cover. On exit the picture goes back to the page at the
+  page's size. The movie's view changes superview only: no reload.
+- Turn direction: the window never turns, so the picture turns against the device. Device landscape left (UIDevice
+  LandscapeLeft, home button on the right) shows the picture turned +90 degrees (clockwise on the screen); landscape
+  right shows it -90. Portrait, the fullscreen button's case, shows it as landscape right (+90), the original's default.
+  The debug names follow the device: `left` is the device turned with its home button on the right.
+- The native fullscreen of MPMoviePlayerController is removed (`PTVideoPlayer setFullscreen:`). It stopped the movie on
+  exit (reason 2) and the picture restarted, and it does not turn with the device in a portrait app.
+- `PTPlayer pictureIsShown` and `pictureIsPlaying`: the automatic full screen needs the picture playing (or buffering). A
+  fallback to audio (the lock, a page hidden, an error) ends full screen first (`pictureGone`).
+- The status bar is hidden in full screen (`setStatusBarHidden:animated:`), and shown again on exit.
+- Debug: `ctl.py orient portrait|left|right` (the same path as a device turn, settled after 0.4 s), `ctl.py tapfullscreen` (the
+  button's action), `fullscreen on|off`; the state has `orientation`, `fullscreen` and `fullscreenAngle`.
+
+Device checks on build 1b8fffe (deployed with `dev.py deploy`; 履歴を保存しない ON while the tests run):
+- The state fields are there. On the watch page, `orient left` and `orient right` are applied (`PTFULLSCREEN device left
+  (watch page 1, fullscreen 0)`), and nothing goes full screen, because the picture is not playing (the automatic rule).
+- `tapfullscreen` with no picture is refused: `PTFULLSCREEN on: no picture on the watch page`, fullscreen stays false.
+- Not done: any check with the picture playing. From about 17:46 YouTube answered every `play` from the server's address with
+  "asked for a bot check" (the audio error is `error 7`), after this round's many test plays, and it had not cleared after
+  about 40 minutes. Nothing could be played, so the playback checks (the full screen, the turns, the return at the same
+  position, the fullscreen button in portrait, the controls after the return) are open.
+
+Open:
+- The picture's direction is checked by the sign of the transform and the device's turn names, not on the screen. The
+  physical tilt test is the check; if the picture is upside down on a left tilt, flip the sign in `PTTurnFor`.
+- The bot check: a `play` from the server is refused until YouTube lets it through again (the user's own plays see it too).
+- The earlier note on the native fullscreen (the movie's system controls) is superseded by this round.

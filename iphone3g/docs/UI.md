@@ -55,6 +55,13 @@ The page follows the original's watch page (screenshots in the original's docs/s
    video is wanted but not playing (tap: try the video again), the play/pause and the ±10 s buttons in the middle,
    and a dark band at the foot with the time (1:05 / 3:33) and the red seek bar (`PTSeekBar`, drawn; it seeks on
    release). 全画面 (fullscreen) at the band's right while the picture shows.
+   Fullscreen turns with the device (`PTFullscreen`). The picture moves into a black cover over the window, laid out
+   480 x 320 and turned against the device: the window itself stays portrait, and the movie's view only changes superview
+   (no reload). A turn to landscape while the picture plays goes full screen; a turn to portrait leaves it, at the same
+   position, still playing. The fullscreen button toggles it: in portrait it opens landscape right (the original's
+   default), or turned to the device if the device is held sideways. The status bar is hidden in full screen. Face up or
+   down, upside down and unknown do not count. The chevron is hidden in full screen. Rotating on the other screens does
+   nothing.
 2. Status (an error, a retry or the settings button) when there is one.
 3. **Title** (bold 17, two lines), then the **meta line** (views · date) and もっと見る / 閉じる (opens the
    description under the meta line).
@@ -185,7 +192,9 @@ one argument). Results go to the log as `PTCTL …` (`syslog --grep PTCTL`) and 
 | `demoaccount on` / `demoaccount off` | the debug demo account: a demo name and three demo channels, no account requests, memory only (not kept after a restart). Off removes the demo channels. The state JSON shows `account` {signedIn, demo} |
 | `play` / `pause` / `seek SEC` | the player (video or audio, through `PTPlayer`) |
 | `videomode on` / `videomode off` | the Settings switch 映像を再生する (off takes the picture away at once) |
-| `fullscreen on` / `fullscreen off` | the movie full screen or back (only while a video plays) |
+| `fullscreen on` / `fullscreen off` | the picture full screen or back (`PTFullscreen`; on needs the picture on the watch page) |
+| `orient portrait\|left\|right` | a device turn through the same code as a real one (settled 0.4 s after the last turn). `left` is the device turned with its home button on the right (UIDeviceOrientationLandscapeLeft): the full screen picture turns clockwise, +90 degrees; `right` turns it -90. Only the watch page reacts. The state has `orientation`, `fullscreen` and `fullscreenAngle` |
+| `tapfullscreen` | the fullscreen button's action, as a finger's touch (the watch page must be on screen) |
 | `state` | write `shots/state.json`: tab, view-controller stack, audio state, time, duration, buffered, error, the current entry, rows, offset, resident memory, `account` {signedIn, demo}, `homeMode` (`account`, `guest`, or `none`: the mode of the last home request), and, when a watch page is on screen, `controlsVisible` (the transport) and `chevronVisible` (the chevron, which goes with the transport); `homeAvatars` {videos, shown, withAvatar}: the video rows, the rows that were shown, and the shown ones with an icon; `channelLookups` {sent, ok, none, error, pending, running}: the owner lookups; `channelDirectory`: the channels known; `homeSeen`, `homeTop10`, `homeDisplayed`: the seen list, the first ten ids of the last home page, and the rows whose cells were about to show; `accountLists` {history, later, liked, playlists}: the items of each list's first page; `accountIds`: their ids, in order; `shelf`: the items of the account's history shelf (0 when signed out or in the demo, where the shelf shows this device's history); `historyPaused` (the Settings switch: true = nothing is recorded), `trackStarts`, `trackEnds`, `trackSkipped`: the track calls since launch |
 
 `tools/ctl.py` (stdlib only) sends commands from the PC over AFC2 (it needs the jailbreak, like
