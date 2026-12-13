@@ -882,3 +882,31 @@ Open:
   physical tilt test is the check; if the picture is upside down on a left tilt, flip the sign in `PTTurnFor`.
 - The bot check: a `play` from the server is refused until YouTube lets it through again (the user's own plays see it too).
 - The earlier note on the native fullscreen (the movie's system controls) is superseded by this round.
+
+## Later the same night: the picture checks (dQw4w9WgXcQ) and the user's physical turns
+
+The playback checks above are done on `dQw4w9WgXcQ` (Rick Astley, 213 s), which played when the other test videos were
+refused by YouTube's bot check. Build 1b8fffe. 履歴を保存しない was ON for every play of these checks and OFF afterwards.
+Nothing was recorded: the log has `PTACCOUNT track start skipped (history paused)` for the three plays that reached the track call (two of mine, one of the user's), and the checked process sent no track call (trackStarts 0, trackEnds 0).
+
+Checks with the picture, through `ctl.py` (state read after each step; the position follows the wall clock):
+- portrait -> left: fullscreen, angle +90, playing, position 29.9 s -> 35.9 s over 6 s.
+- left -> right: fullscreen, angle -90, playing, 42.9 s (7 s on).
+- right -> portrait: back on the page at angle 0, still playing, 51.4 s (9 s on). No reload.
+- the fullscreen button in portrait: fullscreen, angle +90 (landscape right), chevron hidden. The button again: back.
+- paused: a turn to landscape does not go full screen (fs false); play resumes at the same position.
+- fullscreen: a tap shows the transport (controlsVisible true) and it hides again about 4 s later.
+- Home (after `back`): turns left, right and portrait change only the reported orientation (watch page 0, fs false).
+
+The user's own use of the phone, process 4834 (device clock, 19:20-19:23), read from the same log:
+- a lock at 8.7 s (`lock: to audio at 8.7 s`), the app active again at 19:21:20 with the position at 22.4 s
+  (`unlock: to video at 22.4 s`). The audio position moved on through the lock.
+- device left: full screen by itself (+90); device portrait: back by itself. Twice.
+- the fullscreen button in portrait: full screen at +90 (landscape right); the button again: back.
+
+Open:
+- Whether the picture was upright on a turn is not in the logs. It needs a look at the screen (on a left turn the picture
+  should read the right way round). If it is upside down, the sign in `PTTurnFor` is the one line to flip.
+- `fullscreenAngle` reports float noise (90.000002); round it in the next build.
+- VWMOAdnXKsw and 2exWEKrUjro were refused by YouTube's bot check (about 17:46 to 19:28); dQw4w9WgXcQ played. Whether the
+  refusal is per video or per address is not known.
