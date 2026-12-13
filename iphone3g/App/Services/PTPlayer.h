@@ -59,6 +59,9 @@ typedef enum {
 /* The movie's view while the video plays; nil in audio mode. The watch page places it. */
 - (UIView *)videoView;
 
+/* Debugging (ctl locksim): a lock now, the hand-off to the audio, and the return to the foreground after SECONDS. */
+- (void)debugLockSimulate:(NSTimeInterval)seconds;
+
 @property (nonatomic, readonly, assign) PTAudioState state;
 @property (nonatomic, readonly, assign) PTPlayerMode mode;
 @property (nonatomic, readonly, assign) NSTimeInterval currentTime;

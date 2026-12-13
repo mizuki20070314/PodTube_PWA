@@ -10,7 +10,7 @@ screenshot (shots/NAME.png) or the state (shots/state.json) back into iphone3g/s
 The app only reads the commands when its provisioning file has debug = true (see docs/UI.md).
 Commands: shot NAME | tab 0-3 (0 ホーム, 1 ショート, 2 登録チャンネル, 3 マイページ) |
 open watch|channel|playlist ID | open search TEXT | open settings | back | scroll DY | tap ROW | play | pause |
-seek SEC | state. Examples:
+seek SEC | state | locksim [SEC] (a lock now, active again after SEC s, default 6). Examples:
 
     python -I iphone3g\\tools\\ctl.py tab 0 --shot home
     python -I iphone3g\\tools\\ctl.py open watch dQw4w9WgXcQ --shot watch

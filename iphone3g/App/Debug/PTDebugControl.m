@@ -479,6 +479,12 @@
         /* the setting 履歴を保存しない (PTSettings historyPaused, kept across launches): on = no local history and no track call;
          * off = recording as usual. The same switch as in Settings; a test that turns it on must turn it off again */
         [[PTSettings shared] setHistoryPaused:[[w objectAtIndex:1] isEqualToString:@"on"]];
+    } else if ([cmd isEqualToString:@"locksim"]) {
+        /* a lock as the app sees it (ctl locksim [SEC]): the movie hands over to the audio now, and the app is active again
+         * SEC seconds later (6 by default); the picture comes back there if the watch page still shows the video */
+        double s = ([w count] > 1) ? [[w objectAtIndex:1] doubleValue] : 0;
+
+        [[PTPlayer shared] debugLockSimulate:(s > 0 ? s : 6.0)];
     } else if ([cmd isEqualToString:@"refreshhome"]) {
         /* a pull-to-refresh of the Home feed (the pull itself cannot be sent): the same as the user's pull */
         UIViewController *home = [[PTRootController shared] rootOfTab:0];

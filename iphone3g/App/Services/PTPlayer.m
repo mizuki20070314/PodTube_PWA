@@ -57,6 +57,8 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 - (void)stopTimer;
 - (void)tick:(NSTimer *)t;
 - (void)leaveForeground:(NSString *)why immediate:(BOOL)immediate;
+- (void)beginBackgroundTask;
+- (void)endBackgroundTask;
 - (void)watchMovieWhileInactive;
 - (void)endedEarlyAt:(NSTimeInterval)pos of:(double)dur;
 - (BOOL)isRealEndAt:(NSTimeInterval)pos duration:(double)dur;
@@ -95,6 +97,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     double resumeFrom;           /* the position the last resume started at */
     NSTimeInterval inactivePos;  /* while inactive: the movie's position at the last look */
     NSTimeInterval inactiveSince;/* while inactive: when that position last moved (0 = not watching) */
+    UIBackgroundTaskIdentifier bgTask;   /* the background task of a hand-off to the audio (beginBackgroundTask) */
 }
 
 + (PTPlayer *)shared
@@ -116,6 +119,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     if (self) {
         mode = PTPlayerModeNone;
         videoState = PTAudioStateIdle;
+        bgTask = UIBackgroundTaskInvalid;
         [nc addObserver:self selector:@selector(audioStateChanged:) name:PTAudioPlayerStateChangedNotification
                  object:nil];
         [nc addObserver:self selector:@selector(audioTimeChanged:) name:PTAudioPlayerTimeNotification object:nil];
@@ -322,6 +326,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     mode = PTPlayerModeNone;     /* first, so the audio's stop notifications are not re-posted */
     [self teardownMovie];
     [[PTAudioPlayer shared] stop];
+    [self endBackgroundTask];
     [videoId release];
     videoId = nil;
     [titleText release];
@@ -819,6 +824,10 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
         pauseWhenStarted = NO;
         [a pause];
     }
+    if ([a state] == PTAudioStatePlaying || [a state] == PTAudioStatePaused
+        || [a state] == PTAudioStateFailed || [a state] == PTAudioStateFinished) {
+        [self endBackgroundTask];        /* the audio has its sound (or has given up): the hand-off is over */
+    }
     [self postState];
 }
 
@@ -864,16 +873,22 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 
 /* ---- the app's life cycle ---- */
 
-/* The app leaves the foreground. A lock screen makes it inactive (WillResignActive), and on this device no
- * DidEnterBackground follows: the movie is then watched on the tick (watchMovieWhileInactive), which keeps it or hands
- * it over to the audio at its position. Going to the background hands over at once: a movie cannot play there. */
+/* The app leaves the foreground: a lock screen (or the home button) makes it inactive (WillResignActive), and the movie
+ * hands over to the audio at its position now. On the iPhone 3G (no multitasking) no background follows, and the app is
+ * suspended soon after, so the hand-off cannot wait for DidEnterBackground. (008e290 did it here, and the sound went on
+ * through the lock; 87bf677 waited for the background, and the lock silenced it.) */
 - (void)appWillResignActive:(NSNotification *)note
 {
-    [self leaveForeground:@"resign active" immediate:NO];
+    [self leaveForeground:@"lock" immediate:YES];
 }
 
+/* With multitasking the background hands over as well (a movie cannot play there). Without it nothing is done here: the
+ * hand-off was made at the lock (appWillResignActive:). */
 - (void)appDidEnterBackground:(NSNotification *)note
 {
+    if (!PTMultitaskingSupported()) {
+        return;
+    }
     [self leaveForeground:@"background" immediate:YES];
 }
 
@@ -887,15 +902,13 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
                                   || videoState == PTAudioStateLoading));
         NSLog(@"PTVIDEO leaving the foreground (%@): mode %d, video state %d, resume on foreground %d", why,
               (int)mode, (int)videoState, (int)resumeOnForeground);
-        if (!PTMultitaskingSupported()) {
-            NSLog(@"PTVIDEO lock/resign: keep playing (no multitasking)");
-        }
-    }
-    if (!PTMultitaskingSupported()) {
-        return;                          /* no multitasking: nothing is handed over (see PTMultitaskingSupported) */
     }
     if (immediate && mode == PTPlayerModeVideo) {
-        [self fallbackToAudioAt:[self videoPosition] reason:why];
+        NSTimeInterval at = [self videoPosition];
+
+        [self beginBackgroundTask];      /* the audio must get to its first sound (endBackgroundTask in audioStateChanged:) */
+        NSLog(@"PTVIDEO %@: to audio at %.1f s", why, at);     /* "lock" or "background" */
+        [self fallbackToAudioAt:at reason:why];
     }
 }
 
@@ -944,8 +957,42 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     if (resumeOnForeground) {
         resumeOnForeground = NO;
         if (mode == PTPlayerModeAudio && [videoId length] > 0 && [self wantsVideoFor:videoId]) {
+            NSLog(@"PTVIDEO unlock: to video at %.1f s", [self currentTime]);
             [self switchAudioToVideo];
         }
+    }
+}
+
+/* Debugging (ctl locksim [SEC]): the lock as the app sees it. The hand-off to the audio now, as at a lock, and the
+ * return to the foreground SEC seconds later (appDidBecomeActive: when the watch page still shows the video). */
+- (void)debugLockSimulate:(NSTimeInterval)seconds
+{
+    NSLog(@"PTVIDEO locksim: lock now, active again in %.1f s (mode %d, video state %d)", seconds, (int)mode,
+          (int)videoState);
+    [self appWillResignActive:nil];
+    [self performSelector:@selector(appDidBecomeActive:) withObject:nil afterDelay:seconds];
+}
+
+/* The background task of a hand-off: the system keeps the app running until the audio has its sound. The phone without
+ * multitasking refuses it (the log says so); the hand-off does not depend on it. */
+- (void)beginBackgroundTask
+{
+    if (bgTask != UIBackgroundTaskInvalid) {
+        return;
+    }
+    bgTask = [[UIApplication sharedApplication] beginBackgroundTaskWithExpirationHandler:^{
+        NSLog(@"PTVIDEO background task expired");
+        [self endBackgroundTask];
+    }];
+    NSLog(@"PTVIDEO background task %@ (time left %.0f s)", (bgTask == UIBackgroundTaskInvalid) ? @"refused" : @"begun",
+          [[UIApplication sharedApplication] backgroundTimeRemaining]);
+}
+
+- (void)endBackgroundTask
+{
+    if (bgTask != UIBackgroundTaskInvalid) {
+        [[UIApplication sharedApplication] endBackgroundTask:bgTask];
+        bgTask = UIBackgroundTaskInvalid;
     }
 }
 
