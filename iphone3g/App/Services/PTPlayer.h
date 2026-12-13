@@ -56,6 +56,10 @@ typedef enum {
 
 - (void)setFullscreen:(BOOL)on;
 
+/* The picture: shown (the video is in video mode), and playing or buffering. PTFullscreen follows these. */
+- (BOOL)pictureIsShown;
+- (BOOL)pictureIsPlaying;
+
 /* The movie's view while the video plays; nil in audio mode. The watch page places it. */
 - (UIView *)videoView;
 

@@ -6,6 +6,7 @@
 #import "PTPlayer.h"
 
 #import "PTAPI.h"
+#import "../UI/PTFullscreen.h"
 #import "PTJSON.h"
 #import "PTSettings.h"
 #import "PTVideoPlayer.h"
@@ -342,11 +343,20 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
     [self postState];
 }
 
+/* The picture's full screen is PTFullscreen's (it turns with the device, and the movie is not reloaded). */
 - (void)setFullscreen:(BOOL)on
 {
-    if (mode == PTPlayerModeVideo && movie != nil) {
-        [movie setFullscreen:on];
-    }
+    [[PTFullscreen shared] setFullscreen:on];
+}
+
+- (BOOL)pictureIsShown
+{
+    return mode == PTPlayerModeVideo && movie != nil;
+}
+
+- (BOOL)pictureIsPlaying
+{
+    return mode == PTPlayerModeVideo && (videoState == PTAudioStatePlaying || videoState == PTAudioStateBuffering);
 }
 
 /* ---- the watch page and the settings ---- */
@@ -596,6 +606,7 @@ NSString *const PTPlayerDidFinishNotification = @"PTPlayerDidFinish";
 /* Video off, audio on at t. The audio keeps the play or pause state the video had. */
 - (void)fallbackToAudioAt:(NSTimeInterval)t reason:(NSString *)why
 {
+    [[PTFullscreen shared] pictureGone];          /* no picture, no full screen: it goes back to the page first */
     BOOL wasPaused = (mode == PTPlayerModeVideo && videoState == PTAudioStatePaused);
 
     /* a position that is not a number starts the audio from the beginning (the next line handles negative ones) */

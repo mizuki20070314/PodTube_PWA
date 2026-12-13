@@ -29,6 +29,7 @@
 #import "../Services/PTAccountHistory.h"
 #import "../UI/PTWatchController.h"
 #import "../UI/PTMiniPlayer.h"
+#import "../UI/PTFullscreen.h"
 #import "../UI/PTLibraryListController.h"
 #import "../UI/PTFeedController.h"
 
@@ -311,6 +312,10 @@
     {
         /* the setting 履歴を保存しない (historyPaused: true = nothing is recorded) and the track calls since launch */
         [d setObject:[NSNumber numberWithBool:[[PTSettings shared] historyPaused]] forKey:@"historyPaused"];
+    /* the device turn the picture follows (portrait, left, right), the full screen, and the picture's turn in degrees */
+    [d setObject:[[PTFullscreen shared] orientationName] forKey:@"orientation"];
+    [d setObject:[NSNumber numberWithBool:[[PTFullscreen shared] isFullscreen]] forKey:@"fullscreen"];
+    [d setObject:[NSNumber numberWithDouble:[[PTFullscreen shared] pictureDegrees]] forKey:@"fullscreenAngle"];
         [d setObject:[NSNumber numberWithUnsignedInteger:[PTAccountHistory trackStarts]] forKey:@"trackStarts"];
         [d setObject:[NSNumber numberWithUnsignedInteger:[PTAccountHistory trackEnds]] forKey:@"trackEnds"];
         [d setObject:[NSNumber numberWithUnsignedInteger:[PTAccountHistory trackSkipped]] forKey:@"trackSkipped"];
@@ -474,6 +479,18 @@
             [watch debugTapPlay];
         } else {
             NSLog(@"PTCTL tapplay: no watch page on screen");
+        }
+    } else if ([cmd isEqualToString:@"orient"] && [w count] > 1) {
+        /* a device turn as the device reports it (the debounce and the rules are PTFullscreen's): portrait, left (the home
+         * button on the right), right (the home button on the left). The same handling as a real turn. */
+        [[PTFullscreen shared] debugOrient:[w objectAtIndex:1]];
+    } else if ([cmd isEqualToString:@"tapfullscreen"]) {
+        PTWatchController *watch = [self visibleWatch];
+
+        if (watch != nil) {
+            [watch debugTapFullscreen];
+        } else {
+            NSLog(@"PTCTL tapfullscreen: no watch page on screen");
         }
     } else if ([cmd isEqualToString:@"historyoff"] && [w count] > 1) {
         /* the setting 履歴を保存しない (PTSettings historyPaused, kept across launches): on = no local history and no track call;

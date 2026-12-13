@@ -6,7 +6,6 @@
 @implementation PTVideoPlayer {
     MPMoviePlayerController *movie;
     id<PTVideoPlayerDelegate> delegate;
-    BOOL everFullscreen;         /* the picture has been fullscreen: a stop after that is a stop in fullscreen */
     BOOL restartable;            /* the last stop was not an error (see the header) */
 }
 
@@ -71,9 +70,8 @@
      * starts the picture again in place, or hands the video back to audio at its position; never the next video) */
     BOOL failed = (why != MPMovieFinishReasonPlaybackEnded);
 
-    restartable = (why == MPMovieFinishReasonUserExited) || everFullscreen;
-    NSLog(@"PTVIDEO movie stopped: reason %d, end %d, fullscreen before %d, restartable %d", (int)why, (int)!failed,
-          (int)everFullscreen, (int)restartable);
+    restartable = (why == MPMovieFinishReasonUserExited);
+    NSLog(@"PTVIDEO movie stopped: reason %d, end %d, restartable %d", (int)why, (int)!failed, (int)restartable);
     if (movie != nil && [delegate respondsToSelector:@selector(videoPlayerFinished:failed:)]) {
         [delegate videoPlayerFinished:self failed:failed];
     }
@@ -128,19 +126,6 @@
 {
     if (movie != nil && seconds >= 0) {
         movie.currentPlaybackTime = seconds;
-    }
-}
-
-- (void)setFullscreen:(BOOL)on
-{
-    if (movie != nil) {
-        /* the fullscreen picture has the system's controls (play, scrub, Done; they hide themselves and come back on a
-         * tap). The embedded picture has none: without them the fullscreen has no way back. */
-        if (on) {
-            everFullscreen = YES;
-        }
-        movie.controlStyle = on ? MPMovieControlStyleFullscreen : MPMovieControlStyleNone;
-        [movie setFullscreen:on animated:YES];
     }
 }
 

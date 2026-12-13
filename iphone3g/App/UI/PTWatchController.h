@@ -30,7 +30,15 @@
  * PTCONTROLS), and the play button's action. pictureControlsVisible is the transport's state (the debug state). */
 - (void)debugTapPicture;
 - (void)debugTapPlay;
+- (void)debugTapFullscreen;
 - (BOOL)pictureControlsVisible;
+
+/* Full screen (PTFullscreen): the picture moves into `host` (the cover over the window), turned by `turn` radians on the
+ * screen, and back to the page. turnPictureTo: turns it in place; detachPictureFromFullscreen is for a page being released. */
+- (void)movePictureIntoFullscreen:(UIView *)host turn:(CGFloat)turn;
+- (void)movePictureBack;
+- (void)turnPictureTo:(CGFloat)turn;
+- (void)detachPictureFromFullscreen;
 /* the chevron (leave to the mini player) is shown with the transport: its alpha is over one half */
 - (BOOL)chevronVisible;
 

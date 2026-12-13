@@ -21,6 +21,7 @@
 #import "../Services/PTPlayer.h"
 #import "../Services/PTSettings.h"
 #import "PTCommentsController.h"
+#import "PTFullscreen.h"
 #import "PTIcon.h"
 #import "PTListRow.h"
 #import "PTMiniPlayer.h"
@@ -34,6 +35,8 @@
 
 #define PT_ART_W 320.0
 #define PT_ART_H 180.0
+#define PT_FULL_W 480.0          /* the picture full screen: the screen turned (landscape) */
+#define PT_FULL_H 320.0
 #define PT_BODY_W 296.0          /* the text column: 12 points in from each side */
 #define PT_PILL_H 36.0
 #define PT_CHANNEL_H 56.0
@@ -87,6 +90,8 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 - (void)placeVideo:(PTPlayer *)a;
 - (BOOL)isMine;
 - (NSDictionary *)channelEntry;
+- (void)layoutVideoArea:(CGSize)size;
+- (void)updateFullscreenIcon;
 @end
 
 @implementation PTWatchController {
@@ -195,6 +200,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
 
 - (void)dealloc
 {
+    [[PTFullscreen shared] watchGone:self];        /* a picture in full screen is detached before the views go */
     [hideTimer invalidate];
     [hideTimer release];
     [accountLike release];
@@ -725,6 +731,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     }
     pageOnScreen = on;
     if (on) {
+        [[PTFullscreen shared] watchOnScreen:self];     /* the device's turns count from now on */
         if (!visibleCounted) {
             visibleCounted = YES;
             [PTMiniPlayer watchPageAppeared];
@@ -735,6 +742,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
         }
         [self updateTransport];
     } else {
+        [[PTFullscreen shared] watchOffScreen:self];    /* the picture comes back to the page first (if it is full screen) */
         [[PTPlayer shared] watchPageHidden:videoId];      /* the video goes back to audio when its page is gone */
         if (visibleCounted) {
             visibleCounted = NO;
@@ -1389,9 +1397,16 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     [playButton sendActionsForControlEvents:UIControlEventTouchUpInside];
 }
 
+/* For the debug control (ctl.py tapfullscreen): the fullscreen button's action, as a finger's touch. */
+- (void)debugTapFullscreen
+{
+    NSLog(@"PTCONTROLS tap fullscreen (debug)");
+    [fullscreenButton sendActionsForControlEvents:UIControlEventTouchUpInside];
+}
+
 - (BOOL)chevronVisible
 {
-    return closeButton != nil && closeButton.alpha > 0.5f;
+    return closeButton != nil && !closeButton.hidden && closeButton.alpha > 0.5f;
 }
 
 - (BOOL)pictureControlsVisible
@@ -1420,7 +1435,7 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
         placedVideo = nil;
     }
     if (video && placedVideo == nil) {
-        v.frame = CGRectMake(0, 0, PT_ART_W, PT_ART_H);
+        v.frame = videoArea.bounds;            /* the page's size, or the full screen's while it is on */
         v.autoresizingMask = UIViewAutoresizingNone;
         if (tapCatcher != nil) {
             [videoArea insertSubview:v belowSubview:tapCatcher];     /* under the catcher: the catcher gets the picture's taps */
@@ -1446,9 +1461,81 @@ static NSString *PTJoinDot(NSString *a, NSString *b)
     [[PTPlayer shared] tryVideo];
 }
 
+/* The fullscreen button toggles (in full screen it is the way back). PTFullscreen does the work. */
 - (void)fullscreenTapped
 {
-    [[PTPlayer shared] setFullscreen:YES];
+    [[PTFullscreen shared] setFullscreen:![[PTFullscreen shared] isFullscreen]];
+}
+
+/* Full screen (PTFullscreen): the picture goes into the host (the cover over the window) at PT_FULL_W x PT_FULL_H, turned
+ * by `turn`, and comes back to the page at PT_ART_W x PT_ART_H. The movie's view changes superview only (no reload). The
+ * chevron, which pops this page, is hidden under the cover. */
+- (void)movePictureIntoFullscreen:(UIView *)host turn:(CGFloat)turn
+{
+    if (videoArea == nil || host == nil) {
+        return;
+    }
+    videoArea.transform = CGAffineTransformIdentity;
+    [host addSubview:videoArea];
+    videoArea.bounds = CGRectMake(0, 0, PT_FULL_W, PT_FULL_H);
+    videoArea.center = CGPointMake(host.bounds.size.width / 2.0, host.bounds.size.height / 2.0);
+    [self layoutVideoArea:CGSizeMake(PT_FULL_W, PT_FULL_H)];
+    videoArea.transform = CGAffineTransformMakeRotation(turn);
+    closeButton.hidden = YES;
+    [self updateFullscreenIcon];
+}
+
+- (void)movePictureBack
+{
+    if (videoArea == nil) {
+        return;
+    }
+    videoArea.transform = CGAffineTransformIdentity;
+    [self.view addSubview:videoArea];
+    videoArea.frame = CGRectMake(0, 0, PT_ART_W, PT_ART_H);
+    [self layoutVideoArea:CGSizeMake(PT_ART_W, PT_ART_H)];
+    closeButton.hidden = NO;
+    [self updateFullscreenIcon];
+}
+
+- (void)turnPictureTo:(CGFloat)turn
+{
+    videoArea.transform = CGAffineTransformMakeRotation(turn);
+}
+
+- (void)detachPictureFromFullscreen
+{
+    videoArea.transform = CGAffineTransformIdentity;
+    [videoArea removeFromSuperview];
+    closeButton.hidden = NO;
+}
+
+/* The picture's subviews for a picture of this size. For PT_ART_W x PT_ART_H these are the frames the page is set up with;
+ * full screen uses the same layout for the wider picture, so the transport and the bottom strip stay centred and at the foot. */
+- (void)layoutVideoArea:(CGSize)size
+{
+    CGFloat w = size.width;
+    CGFloat h = size.height;
+
+    artwork.frame = CGRectMake(0, 0, w, h);
+    tapCatcher.frame = CGRectMake(0, 0, w, h);
+    playButton.frame = CGRectMake(w / 2.0 - 32.0, h / 2.0 - 32.0, 64.0, 64.0);
+    busy.center = CGPointMake(w / 2.0, h / 2.0);
+    backButton.frame = CGRectMake(w / 2.0 - 78.0 - 26.0, h / 2.0 - 26.0, 52.0, 52.0);
+    forwardButton.frame = CGRectMake(w / 2.0 + 78.0 - 26.0, h / 2.0 - 26.0, 52.0, 52.0);
+    bottomStrip.frame = CGRectMake(0, h - 38.0, w, 38.0);
+    fullscreenButton.frame = CGRectMake(w - 40.0, 0, 40.0, 18.0);
+    seekBar.frame = CGRectMake(0, 18.0, w, 20.0);
+    audioBadge.frame = CGRectMake(w - 118.0, 10.0, 110.0, 22.0);
+    placedVideo.frame = CGRectMake(0, 0, w, h);
+}
+
+- (void)updateFullscreenIcon
+{
+    BOOL full = [[PTFullscreen shared] isFullscreen];
+
+    [fullscreenButton setImage:[PTIcon imageNamed:(full ? @"fullscreen_exit" : @"fullscreen") size:20 color:[PTTheme text]]
+                      forState:UIControlStateNormal];
 }
 
 - (BOOL)isMine

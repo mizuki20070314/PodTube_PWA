@@ -36,14 +36,13 @@
 @property (nonatomic, readonly) NSTimeInterval playableDuration;
 @property (nonatomic, readonly) CGSize naturalSize;
 
-/* YES when a stop that is not the end came after the picture was fullscreen, or from the user (Done in fullscreen): the
- * picture can start again in place, at the same position. Read in videoPlayerFinished:failed:. */
+/* YES when a stop that is not the end came from the user: the picture can start again in place, at the same position.
+ * Read in videoPlayerFinished:failed:. */
 @property (nonatomic, readonly) BOOL restartable;
 
 - (void)play;
 - (void)pause;
 - (void)seekToTime:(NSTimeInterval)seconds;
-- (void)setFullscreen:(BOOL)on;
 
 /* Stops the movie, removes its view from the window, drops the observers and releases the controller. */
 - (void)stop;
